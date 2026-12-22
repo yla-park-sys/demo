@@ -1,0 +1,61 @@
+import os, sqlite3
+from .adapters import ADAPTERS
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, phone TEXT UNIQUE NOT NULL, token TEXT, created_at REAL);
+CREATE TABLE IF NOT EXISTS malls(id INTEGER PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL, area TEXT,
+  distance_km REAL, first_hour_rate INTEGER, extra_hour_rate INTEGER);
+CREATE TABLE IF NOT EXISTS parking_lots(id INTEGER PRIMARY KEY, mall_id INTEGER NOT NULL REFERENCES malls(id), name TEXT);
+CREATE TABLE IF NOT EXISTS zones(id INTEGER PRIMARY KEY, lot_id INTEGER NOT NULL REFERENCES parking_lots(id),
+  name TEXT NOT NULL, level_order INTEGER, reported_capacity INTEGER);
+CREATE TABLE IF NOT EXISTS slots(id INTEGER PRIMARY KEY, zone_id INTEGER NOT NULL REFERENCES zones(id),
+  label TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'car', UNIQUE(zone_id, label));
+CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id), slot_id INTEGER NOT NULL REFERENCES slots(id),
+  vehicle_type TEXT NOT NULL, vehicle_no TEXT, start_ts REAL NOT NULL, end_ts REAL NOT NULL,
+  status TEXT NOT NULL,            -- held | paid | expired | released
+  hold_expires_at REAL, amount INTEGER NOT NULL, payment_ref TEXT, created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_b_slot ON bookings(slot_id, status, start_ts, end_ts);
+CREATE INDEX IF NOT EXISTS ix_b_user ON bookings(user_id);
+"""
+
+PREFIX = {"Ground": "G", "Basement 1": "B1", "Basement 2": "B2"}
+SLOTS_PER_ZONE = 36  # bookable bays per level (the app's reservable pool, a subset of the mall's reported capacity)
+
+
+def connect(path=None):
+    c = sqlite3.connect(path or os.environ.get("YAHALAGAO_DB") or os.path.join(ROOT, "yahalagao.db"),
+                        timeout=15, isolation_level=None)  # autocommit; we issue BEGIN/COMMIT ourselves
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA foreign_keys=ON")
+    c.execute("PRAGMA journal_mode=WAL")
+    return c
+
+
+def kind_for(zone_name, i):
+    if zone_name == "Ground" and i <= 8:
+        return "bike"
+    if zone_name == "Basement 1" and i <= 6:
+        return "ev"
+    return "car"
+
+
+def init_db(path=None):
+    c = connect(path)
+    c.executescript(SCHEMA)
+    if not c.execute("SELECT 1 FROM malls LIMIT 1").fetchone():
+        c.execute("BEGIN")
+        for a in ADAPTERS.values():
+            mid = c.execute("INSERT INTO malls(slug,name,area,distance_km,first_hour_rate,extra_hour_rate) VALUES(?,?,?,?,?,?)",
+                            (a.slug, a.name, a.area, a.distance_km, a.first_hour_rate, a.extra_hour_rate)).lastrowid
+            lid = c.execute("INSERT INTO parking_lots(mall_id,name) VALUES(?,?)", (mid, f"{a.name} Parking")).lastrowid
+            for order, (zname, (total, _)) in enumerate(a.ZONES.items()):
+                zid = c.execute("INSERT INTO zones(lot_id,name,level_order,reported_capacity) VALUES(?,?,?,?)",
+                                (lid, zname, order, total)).lastrowid
+                for i in range(1, SLOTS_PER_ZONE + 1):
+                    c.execute("INSERT INTO slots(zone_id,label,kind) VALUES(?,?,?)",
+                              (zid, f"{PREFIX[zname]}-{i:02d}", kind_for(zname, i)))
+        c.execute("COMMIT")
+    c.close()
