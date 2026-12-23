@@ -4,9 +4,10 @@ from .adapters import ADAPTERS
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, phone TEXT UNIQUE NOT NULL, token TEXT, created_at REAL);
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, phone TEXT UNIQUE NOT NULL, token TEXT, created_at REAL,
+  name TEXT, email TEXT);
 CREATE TABLE IF NOT EXISTS malls(id INTEGER PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL, area TEXT,
-  distance_km REAL, first_hour_rate INTEGER, extra_hour_rate INTEGER);
+  distance_km REAL, first_hour_rate INTEGER, extra_hour_rate INTEGER, lat REAL, lng REAL);
 CREATE TABLE IF NOT EXISTS parking_lots(id INTEGER PRIMARY KEY, mall_id INTEGER NOT NULL REFERENCES malls(id), name TEXT);
 CREATE TABLE IF NOT EXISTS zones(id INTEGER PRIMARY KEY, lot_id INTEGER NOT NULL REFERENCES parking_lots(id),
   name TEXT NOT NULL, level_order INTEGER, reported_capacity INTEGER);
@@ -19,6 +20,17 @@ CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT
   hold_expires_at REAL, amount INTEGER NOT NULL, payment_ref TEXT, created_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_b_slot ON bookings(slot_id, status, start_ts, end_ts);
 CREATE INDEX IF NOT EXISTS ix_b_user ON bookings(user_id);
+CREATE TABLE IF NOT EXISTS vehicles(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  plate TEXT NOT NULL, plate_key TEXT NOT NULL, vehicle_type TEXT NOT NULL, label TEXT, created_at REAL NOT NULL,
+  UNIQUE(user_id, plate_key));
+CREATE TABLE IF NOT EXISTS waitlist(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  mall_id INTEGER NOT NULL REFERENCES malls(id), vehicle_type TEXT NOT NULL,
+  status TEXT NOT NULL,            -- active | notified | cancelled
+  created_at REAL NOT NULL, notified_at REAL);
+CREATE INDEX IF NOT EXISTS ix_w_active ON waitlist(status, mall_id);
+CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, link TEXT, created_at REAL NOT NULL, read_at REAL);
+CREATE INDEX IF NOT EXISTS ix_n_user ON notifications(user_id, read_at);
 """
 
 PREFIX = {"Ground": "G", "Basement 1": "B1", "Basement 2": "B2"}
@@ -42,14 +54,28 @@ def kind_for(zone_name, i):
     return "car"
 
 
+def _cols(c, table):
+    return {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+
+
+def _migrate(c):
+    """Upgrade a database created by an older version (adds the new columns, fills in the map pins)."""
+    for table, col, ddl in (("users", "name", "TEXT"), ("users", "email", "TEXT"), ("malls", "lat", "REAL"), ("malls", "lng", "REAL")):
+        if col not in _cols(c, table):
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+    for a in ADAPTERS.values():
+        c.execute("UPDATE malls SET lat=?, lng=? WHERE slug=? AND (lat IS NULL OR lng IS NULL)", (a.lat, a.lng, a.slug))
+
+
 def init_db(path=None):
     c = connect(path)
     c.executescript(SCHEMA)
+    _migrate(c)
     if not c.execute("SELECT 1 FROM malls LIMIT 1").fetchone():
         c.execute("BEGIN")
         for a in ADAPTERS.values():
-            mid = c.execute("INSERT INTO malls(slug,name,area,distance_km,first_hour_rate,extra_hour_rate) VALUES(?,?,?,?,?,?)",
-                            (a.slug, a.name, a.area, a.distance_km, a.first_hour_rate, a.extra_hour_rate)).lastrowid
+            mid = c.execute("INSERT INTO malls(slug,name,area,distance_km,first_hour_rate,extra_hour_rate,lat,lng) VALUES(?,?,?,?,?,?,?,?)",
+                            (a.slug, a.name, a.area, a.distance_km, a.first_hour_rate, a.extra_hour_rate, a.lat, a.lng)).lastrowid
             lid = c.execute("INSERT INTO parking_lots(mall_id,name) VALUES(?,?)", (mid, f"{a.name} Parking")).lastrowid
             for order, (zname, (total, _)) in enumerate(a.ZONES.items()):
                 zid = c.execute("INSERT INTO zones(lot_id,name,level_order,reported_capacity) VALUES(?,?,?,?)",

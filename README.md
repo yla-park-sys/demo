@@ -18,8 +18,17 @@ Use another port with `PORT=9000 python run.py`. The SQLite file `yahalagao.db` 
 ```bash
 python -m pytest -q
 ```
-Covers: 12 users racing for one slot (exactly one wins), overlap rules, unpaid hold expiry freeing the slot,
+Covers (in `tests/`): 12 users racing for one slot (exactly one wins), overlap rules, unpaid hold expiry freeing the slot,
 paying after expiry being refused, same vehicle booked twice for overlapping times being refused (and the API returning 409 for same-slot overlaps), bay/vehicle type match, availability = reported − reservations, mall feed outage.
+
+## Features added in v2
+
+- **Your details**: a new user is asked for their name (and optional email) right after the OTP. The header then shows their name (tap it for the account sheet) instead of the phone number. Booking needs a name (`403 profile_incomplete` otherwise).
+- **Saved vehicles**: tick "Save this vehicle" when paying, or manage them in the account sheet. They appear as one-tap chips on the booking page (a single saved vehicle of the searched type is pre-filled).
+- **Waitlist alerts**: on an "Almost full" mall tap "Notify me when more spots open". When the mall is no longer "Almost full" (10% or more free) the waiting user gets an alert once, shown under the bell icon. **Alerts are in-app only in the demo.** Where to plug SMS / WhatsApp / push: the marked line in `check_waitlists()` in `yahalagao/features.py`.
+- **Map and directions**: a List / Map switch on the home page (Leaflet, bundled in `static/vendor/leaflet`, tiles from OpenStreetMap), "Near me" for distances from your location, and a Directions button that opens Google Maps. The three demo malls are pinned at approximate area centres: put each real entrance in `lat`/`lng` on its adapter. OpenStreetMap's public tile server is fine for a demo but not for heavy traffic: switch to a paid tile provider before launch.
+- **Busy-time hints**: a hint on each card for your arrival time and a "Busy times" chart on the booking page. **These come from a formula in the demo** (lunch and evening peaks, busier weekends, small malls fill faster). To use real data, record availability samples and replace `typical_occupancy()` in `yahalagao/features.py` with an average by weekday and hour.
+- Existing databases are upgraded automatically on start (new columns and tables are added, nothing is deleted).
 
 ## How it works
 
@@ -43,14 +52,25 @@ All JSON. Authenticated routes need `Authorization: Bearer <token>`. Time params
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | POST | `/api/auth/request-otp` `{phone}` | – | Fake OTP (returns `demo_otp`) |
-| POST | `/api/auth/verify` `{phone, otp}` | – | Returns `token` |
-| GET | `/api/malls?q&start&hours&vehicle` | – | Mall cards with live availability, status, rate, age |
+| POST | `/api/auth/verify` `{phone, otp}` | – | Returns `token` plus the profile (`name` is empty for a new user, so the app asks for it) |
+| GET | `/api/malls?q&start&hours&vehicle` | – | Mall cards: availability, status, rate, age, `lat`/`lng`, `directions_url`, `busy` hint |
 | GET | `/api/malls/<slug>/zones?start&hours&vehicle` | – | Levels, slot grid (free/taken), price quote |
 | POST | `/api/holds` `{slot_id, vehicle, start, hours}` | ✔ | Hold a slot 10 min (409 `slot_taken` if gone) |
 | POST | `/api/bookings/<id>/pay` `{vehicle_no}` | ✔ | Fake payment, marks booking paid (410 if hold expired, 409 if the vehicle already has an overlapping booking) |
 | POST | `/api/bookings/<id>/release` | ✔ | Give up a hold |
 | GET | `/api/bookings/<id>` | ✔ | One booking |
 | GET | `/api/me/bookings` | ✔ | Confirmed (paid) bookings only, upcoming and past |
+| GET | `/api/me` | ✔ | Your profile (`name`, `email`, `phone`, `profile_complete`) |
+| PUT | `/api/me` `{name, email?}` | ✔ | Save your name (required to book) and optional email |
+| GET | `/api/me/vehicles` | ✔ | Saved vehicles |
+| POST | `/api/me/vehicles` `{plate, vehicle_type, label?}` | ✔ | Save a vehicle (same plate twice just updates it; max 10) |
+| DELETE | `/api/me/vehicles/<id>` | ✔ | Remove a saved vehicle |
+| POST | `/api/malls/<slug>/waitlist` `{vehicle}` | ✔ | Join the waitlist (only when the mall is "Almost full") |
+| DELETE | `/api/malls/<slug>/waitlist` | ✔ | Stop waiting |
+| GET | `/api/me/waitlist` | ✔ | Malls you are waiting on |
+| GET | `/api/me/notifications` | ✔ | Your alerts and the unread count (also runs the waitlist check) |
+| POST | `/api/me/notifications/read` | ✔ | Mark all alerts read |
+| GET | `/api/malls/<slug>/busy?start` | – | Busy-time hint and hourly pattern for that day |
 | GET | `/api/qr/<code>.svg` | – | Gate QR (encodes `YAHALAGAO:<code>`) |
 | POST | `/api/demo/feed/<slug>/toggle` | – | Demo only: simulate a feed outage |
 | GET | `/api/health` | – | Health check |

@@ -137,7 +137,9 @@ def test_api_rejects_same_slot_overlap_and_same_vehicle_overlap(path):
     app = create_app(path, simulate=False)
     cl = app.test_client()
     def login(phone):
-        return {"Authorization": "Bearer " + cl.post("/api/auth/verify", json={"phone": phone, "otp": "123456"}).get_json()["token"]}
+        h = {"Authorization": "Bearer " + cl.post("/api/auth/verify", json={"phone": phone, "otp": "123456"}).get_json()["token"]}
+        assert cl.put("/api/me", json={"name": "Test User"}, headers=h).status_code == 200   # bookings need a name
+        return h
     h1, h2 = login("9000000001"), login("9000000002")
     start = datetime.fromtimestamp(time.time() + 7200, timezone.utc).isoformat()
     def zones():

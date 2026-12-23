@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from functools import wraps
 import segno
 from flask import Flask, Response, g, jsonify, request, send_from_directory
-from . import db, service
+from . import db, features, service
 from .adapters import ADAPTERS, start_simulator
 
 STATIC = os.path.join(db.ROOT, "static")
@@ -17,11 +17,15 @@ def create_app(db_path=None, simulate=True):
     if simulate:
         start_simulator(10)
 
-        def sweeper():  # releases unpaid holds automatically (reads are also timestamp-correct on their own)
+        def sweeper():  # releases unpaid holds and sends waitlist alerts (reads are also timestamp-correct on their own)
             c = db.connect(db_path)
             while True:
-                time.sleep(15)
-                service.expire_holds(c)
+                time.sleep(5)
+                try:
+                    service.expire_holds(c)
+                    features.check_waitlists(c, ADAPTERS)
+                except Exception as e:   # never let the background thread die
+                    print("sweeper error:", e)
         threading.Thread(target=sweeper, daemon=True, name="hold-sweeper").start()
 
     @app.before_request
@@ -70,13 +74,18 @@ def create_app(db_path=None, simulate=True):
         return now, start, start + hours * 3600, hours, vehicle
 
     def booking_json(bid):
-        r = g.db.execute("""SELECT b.*, s.label slot_label, z.name zone_name, m.name mall_name, m.area mall_area, m.slug mall_slug
+        r = g.db.execute("""SELECT b.*, s.label slot_label, z.name zone_name, m.name mall_name, m.area mall_area, m.slug mall_slug, m.lat mall_lat, m.lng mall_lng
             FROM bookings b JOIN slots s ON s.id=b.slot_id JOIN zones z ON z.id=s.zone_id
             JOIN parking_lots l ON l.id=z.lot_id JOIN malls m ON m.id=l.mall_id WHERE b.id=?""", (bid,)).fetchone()
-        d = {k: r[k] for k in ("id", "code", "status", "slot_id", "slot_label", "zone_name", "mall_name", "mall_area", "mall_slug",
+        d = {k: r[k] for k in ("id", "code", "status", "slot_id", "slot_label", "zone_name", "mall_name", "mall_area", "mall_slug", "mall_lat", "mall_lng",
                                "vehicle_type", "vehicle_no", "start_ts", "end_ts", "amount", "payment_ref")}
         d["hold_seconds_left"] = max(0, round(r["hold_expires_at"] - time.time())) if r["status"] == "held" else 0
         return d
+
+    def with_geo(a, m):
+        a["lat"], a["lng"] = m["lat"], m["lng"]
+        a["directions_url"] = f"https://www.google.com/maps/dir/?api=1&destination={m['lat']},{m['lng']}"
+        return a
 
     # ---------- pages / health ----------
     @app.get("/")
@@ -105,7 +114,76 @@ def create_app(db_path=None, simulate=True):
         token = secrets.token_urlsafe(24)
         g.db.execute("INSERT INTO users(phone,token,created_at) VALUES(?,?,?) ON CONFLICT(phone) DO UPDATE SET token=excluded.token",
                      (phone, token, time.time()))
-        return jsonify(token=token, phone=phone)
+        u = g.db.execute("SELECT * FROM users WHERE phone=?", (phone,)).fetchone()
+        return jsonify(token=token, **features.profile_json(u))
+
+    @app.get("/api/me")
+    @auth
+    def me():
+        return jsonify(features.profile_json(g.user))
+
+    @app.put("/api/me")
+    @auth
+    def update_me():
+        j = request.json or {}
+        features.save_profile(g.db, g.user["id"], j.get("name"), j.get("email"))
+        return jsonify(features.profile_json(g.db.execute("SELECT * FROM users WHERE id=?", (g.user["id"],)).fetchone()))
+
+    # ---------- saved vehicles ----------
+    @app.get("/api/me/vehicles")
+    @auth
+    def vehicles():
+        return jsonify(vehicles=features.list_vehicles(g.db, g.user["id"]))
+
+    @app.post("/api/me/vehicles")
+    @auth
+    def add_vehicle():
+        j = request.json or {}
+        features.add_vehicle(g.db, g.user["id"], j.get("plate"), j.get("vehicle_type", "car"), j.get("label"))
+        return jsonify(vehicles=features.list_vehicles(g.db, g.user["id"])), 201
+
+    @app.delete("/api/me/vehicles/<int:vid>")
+    @auth
+    def delete_vehicle(vid):
+        features.delete_vehicle(g.db, g.user["id"], vid)
+        return jsonify(vehicles=features.list_vehicles(g.db, g.user["id"]))
+
+    # ---------- waitlist alerts + notifications ----------
+    @app.post("/api/malls/<slug>/waitlist")
+    @auth
+    def join_waitlist(slug):
+        m = g.db.execute("SELECT * FROM malls WHERE slug=?", (slug,)).fetchone()
+        if not m:
+            return fail("Mall not found.", 404, "not_found")
+        features.join_waitlist(g.db, g.user["id"], m, ADAPTERS[slug], (request.json or {}).get("vehicle", "car"))
+        return jsonify(waitlist=features.list_waitlist(g.db, g.user["id"])), 201
+
+    @app.delete("/api/malls/<slug>/waitlist")
+    @auth
+    def leave_waitlist(slug):
+        m = g.db.execute("SELECT id FROM malls WHERE slug=?", (slug,)).fetchone()
+        if not m:
+            return fail("Mall not found.", 404, "not_found")
+        features.leave_waitlist(g.db, g.user["id"], m["id"])
+        return jsonify(waitlist=features.list_waitlist(g.db, g.user["id"]))
+
+    @app.get("/api/me/waitlist")
+    @auth
+    def my_waitlist():
+        return jsonify(waitlist=features.list_waitlist(g.db, g.user["id"]))
+
+    @app.get("/api/me/notifications")
+    @auth
+    def notifications():
+        features.check_waitlists(g.db, ADAPTERS)   # also checked here, so alerts work without the background thread
+        items, unread = features.list_notifications(g.db, g.user["id"])
+        return jsonify(notifications=items, unread=unread)
+
+    @app.post("/api/me/notifications/read")
+    @auth
+    def read_notifications():
+        features.mark_notifications_read(g.db, g.user["id"])
+        return jsonify(ok=True)
 
     # ---------- malls ----------
     @app.get("/api/malls")
@@ -118,7 +196,9 @@ def create_app(db_path=None, simulate=True):
                 continue
             a = service.mall_availability(g.db, m, ADAPTERS[m["slug"]], start, end, now)
             a["first_hour_rate"] = service.quote(m["first_hour_rate"], m["extra_hour_rate"], vehicle, 1)["first_hour"]
-            out.append(a)
+            b = features.busy_hint(m["slug"], start)
+            a["busy"] = {"level": b["level"], "text": b["text"]}
+            out.append(with_geo(a, m))
         return jsonify(malls=out, server_time=now)
 
     @app.get("/api/malls/<slug>/zones")
@@ -128,15 +208,24 @@ def create_app(db_path=None, simulate=True):
         if not m:
             return fail("Mall not found.", 404, "not_found")
         ad = ADAPTERS[slug]
-        return jsonify(availability=service.mall_availability(g.db, m, ad, start, end, now),
+        return jsonify(availability=with_geo(service.mall_availability(g.db, m, ad, start, end, now), m),
                        zones=service.zone_view(g.db, m, ad, start, end, vehicle, now),
                        quote=service.quote(m["first_hour_rate"], m["extra_hour_rate"], vehicle, hours),
                        start=start, end=end, hours=hours, vehicle=vehicle)
+
+    @app.get("/api/malls/<slug>/busy")
+    def busy(slug):
+        now, start, end, hours, vehicle = window()
+        if not g.db.execute("SELECT 1 FROM malls WHERE slug=?", (slug,)).fetchone():
+            return fail("Mall not found.", 404, "not_found")
+        return jsonify(features.busy_hint(slug, start))
 
     # ---------- booking ----------
     @app.post("/api/holds")
     @auth
     def hold():
+        if not g.user["name"]:
+            return fail("Please add your name to continue.", 403, "profile_incomplete")
         j = request.json or {}
         now = time.time()
         try:
@@ -164,7 +253,15 @@ def create_app(db_path=None, simulate=True):
         if len(vno.replace(" ", "")) < 4:
             return fail("Enter your vehicle number.")
         service.pay(g.db, bid, g.user["id"], vno)
-        return jsonify(booking_json(bid))
+        out = booking_json(bid)
+        out["vehicle_saved"] = False
+        if (request.json or {}).get("save_vehicle"):
+            try:
+                features.add_vehicle(g.db, g.user["id"], vno, out["vehicle_type"])
+                out["vehicle_saved"] = True
+            except service.BookingError:
+                pass   # payment already went through; a full vehicle list must not turn that into an error
+        return jsonify(out)
 
     @app.post("/api/bookings/<int:bid>/release")
     @auth
