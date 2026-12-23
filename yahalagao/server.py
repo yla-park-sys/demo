@@ -125,8 +125,7 @@ def create_app(db_path=None, simulate=True):
     @app.put("/api/me")
     @auth
     def update_me():
-        j = request.json or {}
-        features.save_profile(g.db, g.user["id"], j.get("name"), j.get("email"))
+        features.save_profile(g.db, g.user, request.json or {})
         return jsonify(features.profile_json(g.db.execute("SELECT * FROM users WHERE id=?", (g.user["id"],)).fetchone()))
 
     # ---------- saved vehicles ----------
@@ -139,7 +138,7 @@ def create_app(db_path=None, simulate=True):
     @auth
     def add_vehicle():
         j = request.json or {}
-        features.add_vehicle(g.db, g.user["id"], j.get("plate"), j.get("vehicle_type", "car"), j.get("label"))
+        features.add_vehicle(g.db, g.user["id"], j.get("plate"), j.get("vehicle_type", "car"), j.get("label"), j.get("model"), j.get("colour"))
         return jsonify(vehicles=features.list_vehicles(g.db, g.user["id"])), 201
 
     @app.delete("/api/me/vehicles/<int:vid>")

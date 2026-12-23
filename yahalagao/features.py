@@ -25,12 +25,93 @@ def clean_email(raw):
     return email
 
 
+def clean_text(raw, maxlen, what="That field"):
+    t = re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f<>]", "", str(raw or ""))).strip()
+    if len(t) > maxlen:
+        raise BookingError("too_long", f"{what} is too long (up to {maxlen} characters).", 400)
+    return t
+
+
+def clean_dl(raw):
+    """Driving licence number: letters and digits only (spaces and hyphens are allowed when typing). Empty means 'none'."""
+    key = re.sub(r"[\s\-]", "", str(raw or "")).upper()
+    if not key:
+        return None
+    if not re.fullmatch(r"[A-Z0-9]{8,20}", key):
+        raise BookingError("bad_dl", "That driving licence number doesn't look right (8 to 20 letters and digits).", 400)
+    return key
+
+
+def clean_expiry(raw):
+    t = str(raw or "").strip()
+    if not t:
+        return None
+    try:
+        d = datetime.strptime(t, "%Y-%m-%d")
+    except ValueError:
+        raise BookingError("bad_expiry", "Enter the licence expiry date as day, month and year.", 400)
+    if not 1990 <= d.year <= 2100:
+        raise BookingError("bad_expiry", "That expiry date doesn't look right.", 400)
+    return t
+
+
+def clean_address(line, city, pincode):
+    """Home address is all-or-nothing: either blank, or street line + city + 6-digit PIN code."""
+    line, city, pin = clean_text(line, 120, "Address"), clean_text(city, 60, "City"), re.sub(r"\s", "", str(pincode or ""))
+    if not (line or city or pin):
+        return None, None, None
+    if not (line and city and pin):
+        raise BookingError("bad_address", "Fill in the address line, city and PIN code, or leave the address blank.", 400)
+    if not re.fullmatch(r"[1-9][0-9]{5}", pin):
+        raise BookingError("bad_pincode", "PIN code must be 6 digits.", 400)
+    return line, city, pin
+
+
+def mask(v):
+    return None if not v else "\u2022" * max(0, len(v) - 4) + v[-4:]
+
+
 def profile_json(u):
-    return {"phone": u["phone"], "name": u["name"], "email": u["email"], "profile_complete": bool(u["name"])}
+    """The licence number is never sent back in full: only its last 4 characters."""
+    return {"phone": u["phone"], "name": u["name"], "email": u["email"], "profile_complete": bool(u["name"]),
+            "dl_masked": mask(u["dl_number"]), "dl_expiry": u["dl_expiry"],
+            "address": {"line": u["addr_line"], "city": u["addr_city"], "pincode": u["addr_pincode"]}}
 
 
-def save_profile(conn, user_id, name, email):
-    conn.execute("UPDATE users SET name=?, email=? WHERE id=?", (clean_name(name), clean_email(email), user_id))
+def save_profile(conn, user, j):
+    """Save name/email and the optional extras. A key that is left out stays as it was; an empty value clears it.
+    Everything is checked before anything is written, so a bad field never half-saves."""
+    sets = {"name": clean_name(j.get("name"))}
+    if "email" in j:
+        sets["email"] = clean_email(j["email"])
+    if "dl_number" in j:
+        sets["dl_number"] = clean_dl(j["dl_number"])
+    if "dl_expiry" in j:
+        sets["dl_expiry"] = clean_expiry(j["dl_expiry"])
+    if any(k in j for k in ("address_line", "address_city", "address_pincode")):
+        sets["addr_line"], sets["addr_city"], sets["addr_pincode"] = clean_address(
+            j.get("address_line", user["addr_line"]), j.get("address_city", user["addr_city"]), j.get("address_pincode", user["addr_pincode"]))
+    if "dl_number" in sets and sets["dl_number"] is None:
+        sets["dl_expiry"] = None                                  # licence removed: its expiry goes too
+    if (sets.get("dl_expiry", user["dl_expiry"])) and not sets.get("dl_number", user["dl_number"]):
+        raise BookingError("bad_expiry", "Add your licence number too, or clear the expiry date.", 400)
+    veh = j.get("vehicle") if isinstance(j.get("vehicle"), dict) else None
+    if veh and str(veh.get("plate", "")).strip():
+        clean_plate(veh["plate"])
+        if veh.get("vehicle_type", "car") not in MULT:
+            raise BookingError("bad_request", "Vehicle type must be car, bike or ev.", 400)
+        clean_text(veh.get("model"), 40, "Make and model"); clean_text(veh.get("colour"), 20, "Colour")
+    else:
+        veh = None
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("UPDATE users SET " + ", ".join(f"{k}=?" for k in sets) + " WHERE id=?", (*sets.values(), user["id"]))
+        if veh:
+            add_vehicle(conn, user["id"], veh["plate"], veh.get("vehicle_type", "car"), model=veh.get("model"), colour=veh.get("colour"))
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
 
 # ---------------------------------------------------------------- saved vehicles
@@ -46,24 +127,25 @@ def clean_plate(raw):
     return key, shown
 
 
-def add_vehicle(conn, user_id, plate, vehicle_type, label=None):
+def add_vehicle(conn, user_id, plate, vehicle_type, label=None, model=None, colour=None):
     if vehicle_type not in MULT:
         raise BookingError("bad_request", "Vehicle type must be car, bike or ev.", 400)
     key, shown = clean_plate(plate)
     label = re.sub(r"[\x00-\x1f<>]", "", str(label or "")).strip()[:30] or None
+    model, colour = clean_text(model, 40, "Make and model") or None, clean_text(colour, 20, "Colour") or None
     row = conn.execute("SELECT id FROM vehicles WHERE user_id=? AND plate_key=?", (user_id, key)).fetchone()
     if row:   # same plate again: just refresh it, never a duplicate
-        conn.execute("UPDATE vehicles SET plate=?, vehicle_type=?, label=COALESCE(?, label) WHERE id=?",
-                     (shown, vehicle_type, label, row["id"]))
+        conn.execute("UPDATE vehicles SET plate=?, vehicle_type=?, label=COALESCE(?, label), model=COALESCE(?, model), colour=COALESCE(?, colour) WHERE id=?",
+                     (shown, vehicle_type, label, model, colour, row["id"]))
         return row["id"]
     if conn.execute("SELECT COUNT(*) FROM vehicles WHERE user_id=?", (user_id,)).fetchone()[0] >= MAX_VEHICLES:
         raise BookingError("too_many", f"You can save up to {MAX_VEHICLES} vehicles. Remove one first.", 409)
-    return conn.execute("INSERT INTO vehicles(user_id,plate,plate_key,vehicle_type,label,created_at) VALUES(?,?,?,?,?,?)",
-                        (user_id, shown, key, vehicle_type, label, time.time())).lastrowid
+    return conn.execute("INSERT INTO vehicles(user_id,plate,plate_key,vehicle_type,label,model,colour,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                        (user_id, shown, key, vehicle_type, label, model, colour, time.time())).lastrowid
 
 
 def list_vehicles(conn, user_id):
-    return [dict(id=r["id"], plate=r["plate"], vehicle_type=r["vehicle_type"], label=r["label"])
+    return [dict(id=r["id"], plate=r["plate"], vehicle_type=r["vehicle_type"], label=r["label"], model=r["model"], colour=r["colour"])
             for r in conn.execute("SELECT * FROM vehicles WHERE user_id=? ORDER BY id", (user_id,))]
 
 

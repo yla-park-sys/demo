@@ -102,3 +102,17 @@ Public-site warning: login still accepts the fixed OTP **123456** for any phone 
 4. **Auth**: add an SMS OTP provider in `request_otp` and remove `demo_otp`; expire tokens; rate-limit.
 5. **Payments**: implement Razorpay as described in `payments.py`, including signature verification and webhook.
 6. **Domain**: only then point yahalagao.com (DNS) at the host and enable HTTPS.
+
+
+## Optional details at sign-up (v2.1)
+
+After the OTP, a new user is asked for a name (required) and an email (optional). Three collapsed sections let them add, right away
+or later from the account sheet: **driving licence** (number + expiry), **vehicle** (registration, type, make/model, colour) and
+**home address** (line, city, 6-digit PIN). Nothing in them is required.
+
+* `PUT /api/me` takes `name`, `email`, `dl_number`, `dl_expiry`, `address_line`, `address_city`, `address_pincode` and an optional
+  `vehicle {plate, vehicle_type, model, colour}`. A field that is left out stays as it was; an empty value clears it.
+  Everything is validated before anything is written, so a bad field never half-saves.
+* The full licence number is **never sent back** to the browser (only `dl_masked`, the last 4 characters) and is not kept in `localStorage`.
+* **Before a real launch:** the licence number and address are stored as plain text in SQLite. Encrypt them at rest (or do not collect
+  them until a feature needs them), add a privacy notice, and think about India's DPDP Act consent rules.

@@ -187,3 +187,81 @@ def test_old_database_is_upgraded_without_losing_data(tmp_path):
     assert {"name", "email"} <= db._cols(c, "users") and {"lat", "lng"} <= db._cols(c, "malls")
     assert c.execute("SELECT name FROM users WHERE phone='9111111111'").fetchone()[0] is None      # existing user kept, asked for a name later
     assert c.execute("SELECT lat FROM malls WHERE slug='orion-central'").fetchone()[0] == pytest.approx(12.9698)
+
+
+# ------------------------------------------------------------ optional licence / address / vehicle at signup
+FULL = {"name": "Asha Rao", "email": "asha@example.com", "dl_number": "ka01 2011-0012345", "dl_expiry": "2041-06-30",
+        "address_line": "12, 4th Cross, Indiranagar", "address_city": "Bengaluru", "address_pincode": "560038",
+        "vehicle": {"plate": "ka 01 ab 7777", "vehicle_type": "car", "model": "Maruti Swift", "colour": "White"}}
+
+
+def test_signup_with_all_optional_details_saves_them_together(client):
+    h, _ = login(client, name=None)
+    out = client.put("/api/me", json=FULL, headers=h).get_json()
+    assert out["dl_masked"].endswith("2345") and out["dl_masked"].count("\u2022") == len("KA0120110012345") - 4
+    assert out["dl_expiry"] == "2041-06-30" and out["address"] == {"line": "12, 4th Cross, Indiranagar", "city": "Bengaluru", "pincode": "560038"}
+    v = client.get("/api/me/vehicles", headers=h).get_json()["vehicles"][0]
+    assert (v["plate"], v["vehicle_type"], v["model"], v["colour"]) == ("KA 01 AB 7777", "car", "Maruti Swift", "White")
+
+
+def test_the_full_licence_number_is_never_sent_back(client):
+    h, r = login(client, name=None)
+    client.put("/api/me", json=FULL, headers=h)
+    mine = client.get("/api/me", headers=h).get_json()
+    again = client.post("/api/auth/verify", json={"phone": "9000000001", "otp": "123456"}).get_json()   # logging in again issues a new token
+    for body in (mine, again):
+        assert "KA0120110012345" not in str(body) and "dl_number" not in body and body["dl_masked"].endswith("2345")
+
+
+def test_everything_optional_really_is_optional(client):
+    h, _ = login(client, name=None)
+    out = client.put("/api/me", json={"name": "Ben"}, headers=h).get_json()
+    assert out["dl_masked"] is None and out["address"] == {"line": None, "city": None, "pincode": None}
+    assert client.get("/api/me/vehicles", headers=h).get_json()["vehicles"] == []
+
+
+def test_leaving_a_field_out_keeps_it_and_empty_clears_it(client):
+    h, _ = login(client, name=None)
+    client.put("/api/me", json=FULL, headers=h)
+    kept = client.put("/api/me", json={"name": "Asha R"}, headers=h).get_json()          # nothing else sent
+    assert kept["email"] == "asha@example.com" and kept["dl_masked"].endswith("2345") and kept["address"]["city"] == "Bengaluru"
+    cleared = client.put("/api/me", json={"name": "Asha R", "dl_number": "", "address_line": "", "address_city": "", "address_pincode": ""}, headers=h).get_json()
+    assert cleared["dl_masked"] is None and cleared["dl_expiry"] is None and cleared["address"]["line"] is None   # expiry goes with the licence
+
+
+@pytest.mark.parametrize("extra,code", [
+    ({"dl_number": "12"}, "bad_dl"), ({"dl_number": "KA01 2011 !!!!!!!"}, "bad_dl"),
+    ({"dl_number": "KA0120110012345", "dl_expiry": "30/06/2041"}, "bad_expiry"), ({"dl_expiry": "2041-06-30"}, "bad_expiry"),   # expiry needs a licence
+    ({"address_line": "12 Main Rd"}, "bad_address"), ({"address_line": "12 Main Rd", "address_city": "Bengaluru", "address_pincode": "5600"}, "bad_pincode"),
+    ({"vehicle": {"plate": "x"}}, "bad_plate"), ({"vehicle": {"plate": "KA01AB7777", "vehicle_type": "truck"}}, "bad_request"),
+])
+def test_bad_optional_fields_are_rejected_and_nothing_half_saves(client, extra, code):
+    h, _ = login(client, name=None)
+    r = client.put("/api/me", json={"name": "Asha Rao", **extra}, headers=h)
+    assert r.status_code == 400 and r.get_json()["error"] == code
+    assert client.get("/api/me", headers=h).get_json()["name"] is None                  # even the valid name was not saved
+    assert client.get("/api/me/vehicles", headers=h).get_json()["vehicles"] == []
+
+
+def test_markup_in_new_text_fields_is_stripped(client):
+    h, _ = login(client, name=None)
+    out = client.put("/api/me", json={"name": "Asha", "address_line": "<script>x</script> 12 Main Rd", "address_city": "Bengaluru", "address_pincode": "560001",
+                                      "vehicle": {"plate": "KA01AB7777", "model": "<b>Swift</b>", "colour": "Red"}}, headers=h).get_json()
+    assert "<" not in out["address"]["line"]
+    assert "<" not in client.get("/api/me/vehicles", headers=h).get_json()["vehicles"][0]["model"]
+
+
+def test_database_from_the_previous_version_gains_the_new_columns(tmp_path):
+    p = str(tmp_path / "v2.db")
+    o = sqlite3.connect(p)
+    o.executescript("""CREATE TABLE users(id INTEGER PRIMARY KEY, phone TEXT UNIQUE NOT NULL, token TEXT, created_at REAL, name TEXT, email TEXT);
+        CREATE TABLE vehicles(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, plate TEXT NOT NULL, plate_key TEXT NOT NULL,
+          vehicle_type TEXT NOT NULL, label TEXT, created_at REAL NOT NULL, UNIQUE(user_id, plate_key));
+        INSERT INTO users(phone,name,email) VALUES('9222222222','Old User','o@x.com');
+        INSERT INTO vehicles(user_id,plate,plate_key,vehicle_type,created_at) VALUES(1,'KA01AB1111','KA01AB1111','car',1);""")
+    o.commit(); o.close()
+    db.init_db(p)
+    c = db.connect(p)
+    assert {"dl_number", "dl_expiry", "addr_line", "addr_city", "addr_pincode"} <= db._cols(c, "users") and {"model", "colour"} <= db._cols(c, "vehicles")
+    assert c.execute("SELECT name, email FROM users").fetchone()[:] == ("Old User", "o@x.com")
+    assert features.list_vehicles(c, 1)[0]["plate"] == "KA01AB1111"

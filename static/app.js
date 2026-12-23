@@ -44,7 +44,7 @@ $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') cl
 addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
 /* ---------- account / session ---------- */
-function setUser(u) { S.user = { phone: u.phone, name: u.name || null, email: u.email || null }; localStorage.setItem('yl_user', JSON.stringify(S.user)); authBtn(); }
+function setUser(u) { S.profile = u; S.user = { phone: u.phone, name: u.name || null, email: u.email || null }; localStorage.setItem('yl_user', JSON.stringify(S.user)); authBtn(); }
 function authBtn() {
   const b = $('#authBtn'), name = S.user && S.user.name;
   $('#bell').hidden = !S.token;
@@ -93,35 +93,59 @@ function openLogin(then) {
   return m;
 }
 
-const profileFields = u => `<label>Full name<input id="pn" value="${esc(u.name)}" maxlength="60" autocomplete="name" placeholder="e.g. Asha Rao"></label>
-  <label>Email (optional)<input id="pe" type="email" value="${esc(u.email)}" maxlength="120" autocomplete="email" placeholder="for booking receipts"></label>`;
-async function saveProfile() { setUser(await api('/me', { method: 'PUT', body: { name: $('#pn').value, email: $('#pe').value } })); }
+const MORE = {
+  dl: p => `<details class="more" ${p.dl_masked ? 'open' : ''}><summary><span class="ic">🪪</span><span>Driving licence <em>optional</em></span></summary><div class="more-body">
+    ${p.dl_masked ? `<p class="muted small">Saved: <b>${esc(p.dl_masked)}</b> · <button type="button" class="link danger" id="dlclear">Remove</button></p>` : ''}
+    <label>${p.dl_masked ? 'Replace licence number' : 'Licence number'}<input id="pdl" maxlength="24" placeholder="${p.dl_masked ? 'Leave blank to keep the saved one' : 'e.g. KA01 20110012345'}" autocapitalize="characters" autocomplete="off"></label>
+    <label>Expiry date<input id="pex" type="date" value="${esc(p.dl_expiry)}"></label></div></details>`,
+  veh: () => `<details class="more"><summary><span class="ic">🚗</span><span>Your vehicle <em>optional</em></span></summary><div class="more-body">
+    <div class="two"><label>Registration number<input id="pvp" maxlength="14" placeholder="KA 01 AB 1234" autocapitalize="characters" autocomplete="off"></label>
+    <label>Type<select id="pvt"><option value="car">Car</option><option value="bike">Bike</option><option value="ev">EV</option></select></label></div>
+    <div class="two"><label>Make and model<input id="pvm" maxlength="40" placeholder="e.g. Maruti Swift"></label><label>Colour<input id="pvc" maxlength="20" placeholder="e.g. White"></label></div></div></details>`,
+  addr: p => { const a = p.address || {}; return `<details class="more" ${a.line ? 'open' : ''}><summary><span class="ic">🏠</span><span>Home address <em>optional</em></span></summary><div class="more-body">
+    <label>Address<input id="pal" maxlength="120" value="${esc(a.line)}" placeholder="House no., street, area" autocomplete="address-line1"></label>
+    <div class="two"><label>City<input id="pac" maxlength="60" value="${esc(a.city)}" autocomplete="address-level2"></label>
+    <label>PIN code<input id="pap" inputmode="numeric" maxlength="6" value="${esc(a.pincode)}" autocomplete="postal-code"></label></div></div></details>`; },
+};
+const profileFields = first => { const u = S.user || {}, p = S.profile || {};
+  return `<label>Full name<input id="pn" value="${esc(u.name)}" maxlength="60" autocomplete="name" placeholder="e.g. Asha Rao"></label>
+  <label>Email (optional)<input id="pe" type="email" value="${esc(u.email)}" maxlength="120" autocomplete="email" placeholder="for booking receipts"></label>
+  ${MORE.dl(p)}${first ? MORE.veh() : ''}${MORE.addr(p)}`; };
+function collectProfile(first) {
+  const b = { name: $('#pn').value, email: $('#pe').value, dl_expiry: $('#pex').value,
+    address_line: $('#pal').value, address_city: $('#pac').value, address_pincode: $('#pap').value };
+  const dl = $('#pdl').value.trim(); if (dl) b.dl_number = dl;                       // left blank = keep what is saved
+  if (first && $('#pvp').value.trim()) b.vehicle = { plate: $('#pvp').value, vehicle_type: $('#pvt').value, model: $('#pvm').value, colour: $('#pvc').value };
+  return b;
+}
+async function saveProfile(first) { setUser(await api('/me', { method: 'PUT', body: collectProfile(first) })); if (first) await loadVehicles(); }
 
 function openProfile(o = {}) {
   const u = S.user || {};
-  sheet(`<h2>Welcome to Yahalagao</h2><p class="muted small">Tell us who's parking. Your name appears on your bookings. It takes a few seconds.</p>
-    ${profileFields(u)}<p class="muted small">Mobile: +91 ${esc(u.phone)}</p>
+  sheet(`<h2>Welcome to Yahalagao</h2><p class="muted small">Only your name is needed. Your driving licence, vehicle and home address are optional: add them now to speed up future bookings, or skip them.</p>
+    ${profileFields(true)}<p class="muted small">Mobile: +91 ${esc(u.phone)}</p>
     <button class="btn" id="ps">Continue</button><button class="btn ghost" id="px">Not now</button>`);
   $('#pn').focus();
   $('#px').onclick = closeModal;
   $('#ps').onclick = async () => {
-    try { await saveProfile(); closeModal(); toast(`Nice to meet you, ${firstName(S.user.name)}`); o.then ? o.then() : route(); }
+    try { await saveProfile(true); closeModal(); toast(`Nice to meet you, ${firstName(S.user.name)}`); o.then ? o.then() : route(); }
     catch (e) { toast(e.message); }
   };
 }
 
-function openAccount() {
+async function openAccount() {
+  try { setUser(await api('/me')); } catch (e) { /* show what we have */ }
   const draw = () => {
     const u = S.user, sc = $('.sheet') ? $('.sheet').scrollTop : 0;
     const m = sheet(`<div class="who"><span class="avatar lg">${esc(initial(u.name))}</span><div><h2>${esc(u.name)}</h2><p class="muted small">+91 ${esc(u.phone)}</p></div></div>
-      <h3>Your details</h3>${profileFields(u)}<button class="btn" id="ps">Save details</button>
+      <h3>Your details</h3>${profileFields(false)}<button class="btn" id="ps">Save details</button>
       <h3>Saved vehicles</h3>
-      ${S.vehicles.length ? `<ul class="vlist">${S.vehicles.map(v => `<li><div><b>${esc(v.plate)}</b><span class="muted small"> · ${VNAME[v.vehicle_type]}${v.label ? ' · ' + esc(v.label) : ''}</span></div>
+      ${S.vehicles.length ? `<ul class="vlist">${S.vehicles.map(v => `<li><div><b>${esc(v.plate)}</b><span class="muted small"> · ${[VNAME[v.vehicle_type], v.model, v.colour, v.label].filter(Boolean).map(esc).join(' · ')}</span></div>
         <button class="link danger" data-del="${v.id}" aria-label="Remove ${esc(v.plate)}">Remove</button></li>`).join('')}</ul>`
         : '<p class="muted small">No saved vehicles yet. Add one below, or tick "Save this vehicle" when you book.</p>'}
       <div class="addveh"><input id="vp" placeholder="KA 01 AB 1234" maxlength="14" autocapitalize="characters" aria-label="Vehicle number">
         <select id="vt" aria-label="Vehicle type"><option value="car">Car</option><option value="bike">Bike</option><option value="ev">EV</option></select>
-        <input id="vl" placeholder="Nickname (optional)" maxlength="30" aria-label="Nickname"><button class="btn" id="va">Add vehicle</button></div>
+        <input id="vm" placeholder="Make and model" maxlength="40" aria-label="Make and model"><input id="vc" placeholder="Colour" maxlength="20" aria-label="Colour"><button class="btn" id="va">Add vehicle</button></div>
       <h3>Parking alerts</h3>
       ${S.waitlist.length ? `<ul class="vlist">${S.waitlist.map(w => `<li><div><b>${esc(w.name)}</b><span class="muted small"> · ${VNAME[w.vehicle_type]}</span></div>
         <button class="link danger" data-stop="${esc(w.slug)}">Stop</button></li>`).join('')}</ul>`
@@ -130,9 +154,10 @@ function openAccount() {
     $('.sheet').scrollTop = sc;
     $('#cl').onclick = closeModal;
     $('#lo').onclick = () => { closeModal(); logout(); route(); };
-    $('#ps').onclick = async () => { try { await saveProfile(); toast('Details saved'); draw(); } catch (e) { toast(e.message); } };
+    $('#ps').onclick = async () => { try { await saveProfile(false); toast('Details saved'); draw(); } catch (e) { toast(e.message); } };
+    const dc = $('#dlclear'); if (dc) dc.onclick = async () => { try { setUser(await api('/me', { method: 'PUT', body: { name: S.user.name, dl_number: '' } })); toast('Licence removed'); draw(); } catch (e) { toast(e.message); } };
     $('#va').onclick = async () => {
-      try { S.vehicles = (await api('/me/vehicles', { method: 'POST', body: { plate: $('#vp').value, vehicle_type: $('#vt').value, label: $('#vl').value } })).vehicles; toast('Vehicle saved'); draw(); }
+      try { S.vehicles = (await api('/me/vehicles', { method: 'POST', body: { plate: $('#vp').value, vehicle_type: $('#vt').value, model: $('#vm').value, colour: $('#vc').value } })).vehicles; toast('Vehicle saved'); draw(); }
       catch (e) { toast(e.message); }
     };
     m.onclick = async e => {
@@ -335,7 +360,7 @@ async function viewBook(slug) {
     $('#pay').innerHTML = `<h2>Your booking</h2>
       ${h ? `<div class="hold">Slot <b>${esc(h.zone_name)} · ${esc(h.slot_label)}</b> is held for you for <b id="cd">10:00</b></div>`
           : `<p class="muted">Tap a free slot to hold it for 10 minutes.</p>`}
-      ${list.length ? `<div class="vchips" role="group" aria-label="Your saved vehicles">${list.map(v => `<button type="button" class="vchip ${plateKey(v.plate) === plateKey(st.vno) ? 'on' : ''}" data-plate="${esc(v.plate)}">${esc(v.plate)}${v.label ? `<small>${esc(v.label)}</small>` : ''}</button>`).join('')}</div>` : ''}
+      ${list.length ? `<div class="vchips" role="group" aria-label="Your saved vehicles">${list.map(v => `<button type="button" class="vchip ${plateKey(v.plate) === plateKey(st.vno) ? 'on' : ''}" data-plate="${esc(v.plate)}">${esc(v.plate)}${v.label || v.model ? `<small>${esc(v.label || v.model)}</small>` : ''}</button>`).join('')}</div>` : ''}
       <label>Vehicle number<input id="vno" value="${esc(st.vno)}" placeholder="KA 01 AB 1234" maxlength="14" autocapitalize="characters" autocomplete="off"></label>
       ${S.token ? `<label class="check" id="saveRow" ${saved ? 'hidden' : ''}><input type="checkbox" id="saveV" checked> Save this vehicle for next time</label>` : ''}
       <div class="bill"><div><span>First hour</span><b>${inr(q.first_hour)}</b></div>

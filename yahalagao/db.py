@@ -5,7 +5,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, phone TEXT UNIQUE NOT NULL, token TEXT, created_at REAL,
-  name TEXT, email TEXT);
+  name TEXT, email TEXT, dl_number TEXT, dl_expiry TEXT, addr_line TEXT, addr_city TEXT, addr_pincode TEXT);
 CREATE TABLE IF NOT EXISTS malls(id INTEGER PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL, area TEXT,
   distance_km REAL, first_hour_rate INTEGER, extra_hour_rate INTEGER, lat REAL, lng REAL);
 CREATE TABLE IF NOT EXISTS parking_lots(id INTEGER PRIMARY KEY, mall_id INTEGER NOT NULL REFERENCES malls(id), name TEXT);
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT
 CREATE INDEX IF NOT EXISTS ix_b_slot ON bookings(slot_id, status, start_ts, end_ts);
 CREATE INDEX IF NOT EXISTS ix_b_user ON bookings(user_id);
 CREATE TABLE IF NOT EXISTS vehicles(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
-  plate TEXT NOT NULL, plate_key TEXT NOT NULL, vehicle_type TEXT NOT NULL, label TEXT, created_at REAL NOT NULL,
+  plate TEXT NOT NULL, plate_key TEXT NOT NULL, vehicle_type TEXT NOT NULL, label TEXT, model TEXT, colour TEXT, created_at REAL NOT NULL,
   UNIQUE(user_id, plate_key));
 CREATE TABLE IF NOT EXISTS waitlist(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
   mall_id INTEGER NOT NULL REFERENCES malls(id), vehicle_type TEXT NOT NULL,
@@ -60,7 +60,10 @@ def _cols(c, table):
 
 def _migrate(c):
     """Upgrade a database created by an older version (adds the new columns, fills in the map pins)."""
-    for table, col, ddl in (("users", "name", "TEXT"), ("users", "email", "TEXT"), ("malls", "lat", "REAL"), ("malls", "lng", "REAL")):
+    for table, col, ddl in (("users", "name", "TEXT"), ("users", "email", "TEXT"), ("malls", "lat", "REAL"), ("malls", "lng", "REAL"),
+                             ("users", "dl_number", "TEXT"), ("users", "dl_expiry", "TEXT"), ("users", "addr_line", "TEXT"),
+                             ("users", "addr_city", "TEXT"), ("users", "addr_pincode", "TEXT"),
+                             ("vehicles", "model", "TEXT"), ("vehicles", "colour", "TEXT")):
         if col not in _cols(c, table):
             c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
     for a in ADAPTERS.values():
