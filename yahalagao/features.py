@@ -3,7 +3,7 @@ import math, re, time
 from datetime import datetime, timedelta, timezone
 from .service import BookingError, MULT, mall_availability
 
-IST = timezone(timedelta(hours=5, minutes=30))   # the demo malls are in Bengaluru
+IST = timezone(timedelta(hours=5, minutes=30))   # the malls are in Bengaluru
 MAX_VEHICLES = 10
 
 
@@ -223,7 +223,7 @@ def mark_notifications_read(conn, user_id):
 # ---------------------------------------------------------------- busy-time hints
 # DEMO: a typical weekly pattern generated from a formula (lunch and evening peaks, busier weekends, small malls fill faster).
 # To use real data, record availability samples and replace typical_occupancy() with an average by weekday and hour.
-MALL_FACTOR = {"orion-central": 1.0, "lakeview-mall": 0.85, "garuda-square": 1.2}
+MALL_FACTOR = {"phoenix-marketcity": 1.0, "vr-bengaluru": 0.85, "lulu-mall": 1.2}   # any other mall uses 1.0
 OPEN_HOURS = range(10, 23)   # 10 am to 11 pm
 
 

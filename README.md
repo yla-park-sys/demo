@@ -116,3 +116,24 @@ or later from the account sheet: **driving licence** (number + expiry), **vehicl
 * The full licence number is **never sent back** to the browser (only `dl_masked`, the last 4 characters) and is not kept in `localStorage`.
 * **Before a real launch:** the licence number and address are stored as plain text in SQLite. Encrypt them at rest (or do not collect
   them until a feature needs them), add a privacy notice, and think about India's DPDP Act consent rules.
+
+## The malls (v2.3): 21 real malls in 7 cities
+
+Bengaluru, Mumbai, Delhi, Noida, Kolkata, Hyderabad and Dhanbad, three malls each (list: `yahalagao/catalogue.py`).
+Names, areas and map pins (the building centre, from Google Maps) are real. **The free-bay counts, prices and busy-time hints are simulated.**
+
+**Which malls the home page shows**
+1. **What was typed in the search box** (mall, area or city, e.g. "Mumbai", "Saket", "quest"), or a city button. This always wins, because someone
+   may be booking for a mall in another city. The city in the page heading comes from here.
+2. **Otherwise the visitor's live location** (only after they press *Near me* and allow it): the malls of the nearest city, nearest first,
+   if a mall is within 60 km. Otherwise the page says so and shows the mixed list.
+3. **Otherwise a mix:** 3 malls, each from a different city, picked once per visit.
+
+The heading says "Popular malls" until the visitor searches or shares their location. Distances ("≈ 3.2 km from you") appear only from a real
+location and only when within 100 km. "km away" is never a fixed number.
+
+**Endpoints:** `GET /api/directory` (every mall without availability, plus the city list), `GET /api/malls?slugs=a,b,c` (availability for only
+the malls on screen), and `GET /api/malls?q=...` (every word must appear in the name, area or city).
+
+**Adding a mall:** add one row to `_ROWS` in `catalogue.py` (slug, name, area, city, lat, lng, size L/M/S). An existing database gets the new mall on the next start.
+**Changing a city's prices:** `CITY_RATES` in the same file.

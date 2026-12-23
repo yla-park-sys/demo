@@ -54,7 +54,7 @@ def mall_availability(conn, mall, adapter, start, end, now):
     free = max(0, snap["free"] - reserved)
     pct = free / snap["total"] if snap["total"] else 0
     label, key = status_for(pct)
-    return {"slug": mall["slug"], "name": mall["name"], "area": mall["area"], "distance_km": mall["distance_km"],
+    return {"slug": mall["slug"], "name": mall["name"], "area": mall["area"],
             "free": free, "total": snap["total"], "reserved": reserved, "pct": round(pct, 3),
             "status": label, "status_key": key, "feed_ok": ok, "age_sec": round(now - snap["updated_at"]),
             "message": None if ok else f"Live feed from {mall['name']} is temporarily unavailable. Showing the last known numbers."}

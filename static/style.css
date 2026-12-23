@@ -37,7 +37,7 @@ background:radial-gradient(700px 360px at 90% -10%,#14b8a666,transparent 65%),li
 
 /* search */
 .search,.card,.mall{background:#fff;border-radius:22px;box-shadow:var(--sh)}
-.search{position:relative;margin:-52px 18px 0;padding:18px 20px;display:grid;gap:14px;grid-template-columns:1.6fr 2.1fr 2.5fr auto;align-items:end}
+.search{position:relative;margin:-52px 18px 0;padding:18px 20px;display:grid;gap:14px;grid-template-columns:2.1fr 2.5fr auto;align-items:end}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 label,.field>span{display:grid;gap:5px;font:700 .72rem var(--fb);letter-spacing:.09em;text-transform:uppercase;color:var(--mut)}
 input,select{font:500 1rem var(--fb);min-height:50px;padding:8px 14px;border:1.5px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);width:100%;letter-spacing:0;text-transform:none}
@@ -213,3 +213,12 @@ details.more summary em{font-style:normal;font-weight:500;font-size:.78rem;color
 details.more .ic{font-size:1.2rem}
 .more-body{display:grid;gap:12px;padding:2px 14px 14px}
 @media(max-width:420px){.more-body .two{grid-template-columns:1fr}}
+
+/* city quick-picks under the search box */
+.citybar{display:flex;gap:8px;overflow-x:auto;padding:2px 0 4px;margin:-2px 0 2px;scrollbar-width:none}
+.citybar::-webkit-scrollbar{display:none}
+.citybar .pill{flex:0 0 auto;min-height:40px;padding:0 14px;font-size:.88rem}
+.pill.on{background:var(--teal);border-color:var(--teal);color:#fff}
+
+/* the search box and the city chips each get a full-width row; date/time, duration/vehicle and the button share the next row */
+.search>label:first-child,.citybar{grid-column:1/-1}

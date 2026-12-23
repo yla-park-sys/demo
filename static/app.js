@@ -198,47 +198,97 @@ async function openAlerts() {
 /* ---------- home ---------- */
 const rad = d => d * Math.PI / 180;
 function distKm(m) {
-  if (!S.loc) return m.distance_km;
+  if (!S.loc) return Infinity;       // distance is only known once the visitor shares their location
   const a = Math.sin(rad(m.lat - S.loc.lat) / 2) ** 2 + Math.cos(rad(S.loc.lat)) * Math.cos(rad(m.lat)) * Math.sin(rad(m.lng - S.loc.lng) / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(a));
+}
+/* The city in the heading comes from the SEARCH first (someone may be booking for a mall in another city),
+   then from the visitor's live location, and never from a default. */
+function setEyebrow() {
+  const el = $('#eyebrow'); if (!el) return;
+  const city = S.sel && S.sel.city;
+  const hi = S.user && S.user.name ? `Hi, ${esc(firstName(S.user.name))} · ` : '';
+  el.innerHTML = `${hi}${city ? esc(city) + ' · ' : ''}Live parking`;
+}
+const norm = t => String(t || '').toLowerCase();
+const NEAR_KM = 60, SHOW_KM = 100;
+function featuredSlugs() {            // 3 malls, each from a different city, chosen once per visit
+  const dir = S.dir.malls;
+  try { const k = JSON.parse(sessionStorage.getItem('yl_featured') || 'null'); if (Array.isArray(k) && k.length === 3 && k.every(x => dir.some(m => m.slug === x))) return k; } catch (e) { /* choose again */ }
+  const cities = [...S.dir.cities].sort(() => Math.random() - .5).slice(0, 3);
+  const pick = cities.map(c => { const ms = dir.filter(m => m.city === c); return ms[Math.floor(Math.random() * ms.length)].slug; });
+  sessionStorage.setItem('yl_featured', JSON.stringify(pick)); return pick;
+}
+/* Which malls to show: 1) what was typed in the search box, 2) else the city the visitor is in (live location), 3) else a mix of cities. */
+function selection() {
+  const dir = S.dir.malls, q = norm(S.search.q).split(/\s+/).filter(Boolean);
+  if (q.length) {
+    const hits = dir.filter(m => { const h = norm(`${m.name} ${m.area} ${m.city}`); return q.every(w => h.includes(w)); });
+    const cs = [...new Set(hits.map(m => m.city))], city = cs.length === 1 ? cs[0] : null;
+    return { mode: 'search', city, malls: hits, title: city ? `Malls in ${city}` : 'Search results' };
+  }
+  if (S.loc) {
+    const n = dir.map(m => ({ m, d: distKm(m) })).sort((a, b) => a.d - b.d)[0];
+    if (n && n.d <= NEAR_KM) return { mode: 'near', city: n.m.city, malls: dir.filter(m => m.city === n.m.city), title: 'Malls near you' };
+  }
+  const f = featuredSlugs();
+  return { mode: 'featured', city: null, malls: f.map(x => dir.find(m => m.slug === x)), title: 'Popular malls',
+           note: S.loc ? 'We have no malls within 60 km of you yet. Search a city above to see its malls.' : '' };
 }
 function viewHome() {
   const s = S.search, hi = S.user && S.user.name ? `Hi, ${esc(firstName(S.user.name))} · ` : '';
   let map = null, markers = {}, mapKey = '', youMarker = null;
-  $('#app').innerHTML = `<section class="hero"><div class="eyebrow">${hi}Bengaluru · live parking</div>
+  $('#app').innerHTML = `<section class="hero"><div class="eyebrow" id="eyebrow">${hi}Live parking</div>
   <h1>Park before you <em>arrive.</em></h1><p>See free bays at the mall in real time, hold one for 10 minutes and drive straight in.</p>
   <div class="stat"><i class="pulse"></i><span id="stat">Checking live availability…</span></div><svg viewBox="0 0 460 300" aria-hidden="true"><g fill="none" stroke="#5eead4" stroke-opacity=".35" stroke-width="3"><path d="M20 40h420M20 150h420M20 260h420"/><path d="M60 40v110M130 40v110M200 40v110M270 40v110M340 40v110M410 40v110M60 150v110M130 150v110M200 150v110M270 150v110M340 150v110M410 150v110"/></g><rect x="206" y="48" width="58" height="94" rx="14" fill="#5eead4"/><rect x="216" y="70" width="38" height="26" rx="6" fill="#0a2a2d"/><g fill="#ffffff1f"><rect x="66" y="158" width="58" height="94" rx="14"/><rect x="346" y="48" width="58" height="94" rx="14"/><rect x="276" y="158" width="58" height="94" rx="14"/></g><circle cx="235" cy="212" r="26" fill="#fff"/><text x="235" y="222" text-anchor="middle" font-size="30" font-weight="800" fill="#0f766e" font-family="sans-serif">P</text></svg></section>
   <form id="f" class="search">
-    <label>Mall or area<input name="q" value="${esc(s.q)}" placeholder="Mall or area"></label>
+    <label>Mall, area or city<input name="q" value="${esc(s.q)}" placeholder="e.g. Mumbai, Saket, Quest Mall" autocomplete="off"></label>
+    <div class="citybar" id="cities" aria-label="Cities"></div>
     <div class="row"><label>Date<input type="date" name="date" value="${s.date}" required></label>
     <label>Arrival time<input type="time" name="time" value="${s.time}" required></label></div>
     <div class="row"><label>Duration<select name="hours">${[1, 2, 3, 4, 5, 6, 8, 10].map(h => `<option value="${h}" ${h == s.hours ? 'selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}</select></label>
     <div class="field"><span>Vehicle</span><div class="chips">${[['car', 'Car'], ['bike', 'Bike'], ['ev', 'EV']].map(([v, l]) => `<label class="chip"><input type="radio" name="vehicle" value="${v}" ${s.vehicle === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div></div>
     <button class="btn" type="submit">Search parking</button></form>
-  <div class="sec"><h2>Malls near you</h2><span class="live"><i class="pulse sm"></i>Live · refreshes every 5 sec</span></div>
+  <div class="sec"><h2 id="title">Popular malls</h2><span class="live"><i class="pulse sm"></i>Live · refreshes every 5 sec</span></div>
   <div class="toolbar"><button type="button" class="pill sm" id="near">📍 Near me</button>
     <div class="seg" role="group" aria-label="View"><button type="button" data-v="list">List</button><button type="button" data-v="map">Map</button></div></div>
+  <p class="muted small" id="note" hidden></p>
   <div id="list"><div class="mall sk"></div><div class="mall sk"></div><div class="mall sk"></div></div>
   <div id="mapwrap" hidden><div id="map" role="application" aria-label="Map of malls"></div><p class="muted small">Map data © OpenStreetMap contributors. Pins show free spots.</p></div>`;
   const f = $('#f');
   const read = () => { const d = Object.fromEntries(new FormData(f)); S.search = { ...d, hours: +d.hours }; sessionStorage.setItem('yl_search', JSON.stringify(S.search)); };
   f.onsubmit = e => { e.preventDefault(); read(); load(); };
   f.onchange = () => { read(); load(); };
+  let typing; f.q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { read(); load(); }, 250); });
+  function drawCities() {
+    $('#cities').innerHTML = S.dir.cities.map(c => `<button type="button" class="pill sm ${norm(S.search.q).trim() === norm(c) ? 'on' : ''}" data-city="${esc(c)}">${esc(c)}</button>`).join('');
+  }
+  $('#cities').onclick = e => {
+    const b = e.target.closest('[data-city]'); if (!b) return;
+    f.q.value = norm(S.search.q).trim() === norm(b.dataset.city) ? '' : b.dataset.city;     // tap again to clear
+    read(); load();
+  };
 
   async function load() {
     try {
-      const q = new URLSearchParams({ q: S.search.q, start: startISO(), hours: S.search.hours, vehicle: S.search.vehicle });
-      const d = await api('/malls?' + q); S.fetchedAt = Date.now(); S.malls = d.malls; list(d.malls);
+      if (!S.dir) S.dir = await api('/directory');
+      const sel = S.sel = selection(); drawCities(); setEyebrow();
+      $('#title').textContent = sel.title; const nt = $('#note'); nt.textContent = sel.note || ''; nt.hidden = !sel.note;
+      if (!sel.malls.length) { S.malls = []; list([]); return; }
+      const q = new URLSearchParams({ slugs: sel.malls.map(m => m.slug).join(','), start: startISO(), hours: S.search.hours, vehicle: S.search.vehicle });
+      const d = await api('/malls?' + q);
+      if (S.sel !== sel) return;                                 // the search changed while this was loading: a newer load is on its way
+      S.fetchedAt = Date.now(); S.malls = d.malls; list(d.malls);
     } catch (e) { $('#list').innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
   }
   function list(ms) {
     const tf = ms.reduce((t, m) => t + m.free, 0);
     $('#stat').innerHTML = ms.length ? `<b>${tf}</b> spots free right now across ${ms.length} mall${ms.length > 1 ? 's' : ''}` : 'No malls match your search';
-    const shown = S.loc ? [...ms].sort((a, b) => distKm(a) - distKm(b)) : ms;
+    const shown = S.loc && S.sel && S.sel.mode !== 'featured' ? [...ms].sort((a, b) => distKm(a) - distKm(b)) : ms;
     $('#list').innerHTML = shown.length ? shown.map(m => {
       const waiting = S.waitlist.some(w => w.slug === m.slug), d = distKm(m);
       return `<article class="mall"><div class="mh"><div><h3>${esc(m.name)}</h3>
-      <p class="muted">${esc(m.area)} · ${S.loc ? '≈ ' + d.toFixed(1) + ' km from you' : d + ' km away'}</p></div><span class="badge ${m.status_key}"><i class="dot"></i>${m.status}</span></div>
+      <p class="muted">${esc(m.area)} · ${esc(m.city)}${d <= SHOW_KM ? ' · ≈ ' + d.toFixed(1) + ' km from you' : ''}</p></div><span class="badge ${m.status_key}"><i class="dot"></i>${m.status}</span></div>
       <div class="count"><b>${m.free}</b> of ${m.total} free</div>
       <div class="bar" role="img" aria-label="${Math.round((1 - m.pct) * 100)}% full"><i class="${m.status_key}" style="width:${Math.round((1 - m.pct) * 100)}%"></i></div>
       <div class="mf"><span>First hour <b>${inr(m.first_hour_rate)}</b></span><span class="muted">Updated <span class="ago" data-age="${m.age_sec}"></span></span></div>
@@ -248,7 +298,8 @@ function viewHome() {
         <a class="btn ghost" href="${esc(m.directions_url)}" target="_blank" rel="noopener">Directions</a></div>
       ${m.status_key === 'full' ? `<button type="button" class="wait ${waiting ? 'on' : ''}" data-wait="${waiting ? 'leave' : 'join'}" data-slug="${esc(m.slug)}">${waiting ? '🔔 Alert is on. Tap to stop' : '🔔 Notify me when more spots open'}</button>` : ''}
       </article>`;
-    }).join('') : `<p class="muted">No malls match "${esc(S.search.q)}". Try a different area.</p>`;
+    }).join('') : `<p class="muted">No malls match "${esc(S.search.q)}". Try a city such as Mumbai, Delhi or Kolkata.</p>`;
+    const o = $('#outage'); if (o && ms[0]) { o.dataset.slug = ms[0].slug; o.textContent = `Simulate ${ms[0].name} feed outage`; }
     tickAgo(); drawMap(ms);
   }
   $('#list').onclick = async e => {
@@ -289,7 +340,7 @@ function viewHome() {
     if (key !== mapKey && ms.length) { mapKey = key; fitMap(); }
   }
   function fitMap() {
-    const pts = Object.values(markers).map(m => m.getLatLng()); if (S.loc) pts.push([S.loc.lat, S.loc.lng]);
+    const pts = Object.values(markers).map(m => m.getLatLng()); if (S.loc && S.sel && S.sel.mode === 'near') pts.push([S.loc.lat, S.loc.lng]);
     if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [50, 50], maxZoom: 14 });
   }
   function showView(v) {
@@ -304,7 +355,7 @@ function viewHome() {
     toast('Finding your location…');
     navigator.geolocation.getCurrentPosition(p => {
       S.loc = { lat: p.coords.latitude, lng: p.coords.longitude };
-      list(S.malls); toast('Showing distances from your location');
+      load(); toast(S.search.q.trim() ? 'Showing distances from your location' : 'Showing malls near you');
       if (map) {
         if (youMarker) map.removeLayer(youMarker);
         youMarker = L.circleMarker([S.loc.lat, S.loc.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(map).bindTooltip('You are here');
@@ -451,7 +502,11 @@ function route() {
   document.querySelectorAll('nav a[data-r]').forEach(l => l.classList.toggle('on', l.dataset.r === (a === 'bookings' || a === 'confirm' ? 'bookings' : '')));
   ({ book: () => viewBook(b), confirm: () => viewConfirm(b), bookings: viewBookings }[a] || viewHome)();
 }
-$('#outage').onclick = async () => { const r = await api('/demo/feed/garuda-square/toggle', { method: 'POST' }); toast(r.down ? 'Garuda Square feed is now DOWN' : 'Garuda Square feed is back'); };
+$('#outage').onclick = async () => {
+  const slug = $('#outage').dataset.slug; if (!slug) return;
+  const r = await api(`/demo/feed/${slug}/toggle`, { method: 'POST' }), name = ($('#outage').textContent.match(/^Simulate (.*) feed outage$/) || [])[1] || 'The mall';
+  toast(r.down ? `${name} feed is now DOWN` : `${name} feed is back`);
+};
 api('/config').then(c => { $('#outage').hidden = !c.demo_tools; }).catch(() => {});
 addEventListener('hashchange', route); authBtn();
 if (S.token) api('/me').then(u => { setUser(u); afterAuth(); if (!u.profile_complete) openProfile({ first: true }); }).catch(() => {});

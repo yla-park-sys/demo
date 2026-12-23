@@ -13,9 +13,8 @@ class FeedDown(Exception):
 
 
 class MockMallAdapter:
-    slug = name = area = ""
-    distance_km = 0.0
-    lat = lng = 0.0      # map pin (approximate area centre for the demo malls: replace with the real entrance)
+    slug = name = area = city = ""
+    lat = lng = 0.0      # map pin: the building centre. Replace with the real entrance if you have it
     first_hour_rate = 40
     extra_hour_rate = 30
     ZONES = {}  # zone name -> (total, initial_free)

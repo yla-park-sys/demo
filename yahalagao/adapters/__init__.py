@@ -1,9 +1,16 @@
+"""One adapter per mall, built from yahalagao/catalogue.py. A real mall feed subclasses MockMallAdapter and replaces the numbers."""
 import threading, time
-from .orion_central import OrionCentral
-from .lakeview_mall import LakeviewMall
-from .garuda_square import GarudaSquare
+from .base import MockMallAdapter
+from ..catalogue import CATALOGUE
 
-ADAPTERS = {a.slug: a() for a in (OrionCentral, LakeviewMall, GarudaSquare)}
+
+def _make(m):
+    return type("".join(p.title() for p in m["slug"].split("-")), (MockMallAdapter,), dict(
+        slug=m["slug"], name=m["name"], area=m["area"], city=m["city"], lat=m["lat"], lng=m["lng"],
+        first_hour_rate=m["rates"][0], extra_hour_rate=m["rates"][1], ZONES=m["zones"]))
+
+
+ADAPTERS = {m["slug"]: _make(m)() for m in CATALOGUE}
 _started = False
 
 

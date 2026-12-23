@@ -143,7 +143,7 @@ def test_api_rejects_same_slot_overlap_and_same_vehicle_overlap(path):
     h1, h2 = login("9000000001"), login("9000000002")
     start = datetime.fromtimestamp(time.time() + 7200, timezone.utc).isoformat()
     def zones():
-        return cl.get("/api/malls/orion-central/zones", query_string={"start": start, "hours": 2, "vehicle": "car"}).get_json()["zones"]
+        return cl.get("/api/malls/phoenix-marketcity/zones", query_string={"start": start, "hours": 2, "vehicle": "car"}).get_json()["zones"]
     free = [s["id"] for z in zones() for s in z["slots"] if s["state"] == "free"]
     s1, s2 = free[0], free[1]
     body = lambda sid: {"slot_id": sid, "vehicle": "car", "start": start, "hours": 2}
@@ -164,8 +164,8 @@ def test_demo_tools_can_be_switched_off(path, monkeypatch):
     monkeypatch.setenv("DEMO_MODE", "0")
     cl = create_app(path, simulate=False).test_client()
     assert cl.get("/api/config").get_json() == {"demo_tools": False}
-    assert cl.post("/api/demo/feed/garuda-square/toggle").status_code == 404
+    assert cl.post("/api/demo/feed/lulu-mall/toggle").status_code == 404
     monkeypatch.setenv("DEMO_MODE", "1")
     cl = create_app(path, simulate=False).test_client()
-    assert cl.post("/api/demo/feed/garuda-square/toggle").status_code == 200
-    cl.post("/api/demo/feed/garuda-square/toggle")
+    assert cl.post("/api/demo/feed/lulu-mall/toggle").status_code == 200
+    cl.post("/api/demo/feed/lulu-mall/toggle")

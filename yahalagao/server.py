@@ -83,7 +83,7 @@ def create_app(db_path=None, simulate=True):
         return d
 
     def with_geo(a, m):
-        a["lat"], a["lng"] = m["lat"], m["lng"]
+        a["lat"], a["lng"], a["city"] = m["lat"], m["lng"], m["city"]
         a["directions_url"] = f"https://www.google.com/maps/dir/?api=1&destination={m['lat']},{m['lng']}"
         return a
 
@@ -185,13 +185,22 @@ def create_app(db_path=None, simulate=True):
         return jsonify(ok=True)
 
     # ---------- malls ----------
+    @app.get("/api/directory")
+    def directory():
+        """Light list of every mall (no availability): the app uses it to search by name, area or city and to find the nearest city."""
+        rows = g.db.execute("SELECT slug,name,area,city,lat,lng FROM malls ORDER BY id").fetchall()
+        cities = list(dict.fromkeys(r["city"] for r in rows))
+        return jsonify(malls=[dict(r) for r in rows], cities=cities)
+
     @app.get("/api/malls")
     def malls():
         now, start, end, hours, vehicle = window()
-        q = (request.args.get("q") or "").strip().lower()
+        q = (request.args.get("q") or "").strip().lower().split()          # every word must appear in name, area or city
+        only = {x for x in (request.args.get("slugs") or "").split(",") if x}   # the app asks only for the malls it is showing
         out = []
-        for m in g.db.execute("SELECT * FROM malls ORDER BY distance_km"):
-            if q and q not in f"{m['name']} {m['area']}".lower():
+        for m in g.db.execute("SELECT * FROM malls ORDER BY id"):
+            hay = f"{m['name']} {m['area']} {m['city']}".lower()
+            if (q and not all(w in hay for w in q)) or (only and m["slug"] not in only):
                 continue
             a = service.mall_availability(g.db, m, ADAPTERS[m["slug"]], start, end, now)
             a["first_hour_rate"] = service.quote(m["first_hour_rate"], m["extra_hour_rate"], vehicle, 1)["first_hour"]

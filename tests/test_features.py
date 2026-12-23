@@ -25,7 +25,7 @@ def test_new_user_has_no_name_and_cannot_book_until_profile_is_filled(client):
     h, r = login(client, name=None)
     assert r["name"] is None and r["profile_complete"] is False
     start = datetime.fromtimestamp(time.time() + 3600, timezone.utc).isoformat()
-    zs = client.get("/api/malls/orion-central/zones", query_string={"start": start, "hours": 1, "vehicle": "bike"}).get_json()["zones"]
+    zs = client.get("/api/malls/phoenix-marketcity/zones", query_string={"start": start, "hours": 1, "vehicle": "bike"}).get_json()["zones"]
     slot = next(c["id"] for z in zs for c in z["slots"] if c["state"] == "free")
     body = {"slot_id": slot, "vehicle": "bike", "start": start, "hours": 1}
     bad = client.post("/api/holds", json=body, headers=h)
@@ -72,7 +72,7 @@ def test_saved_vehicles_dedupe_limit_and_ownership(client):
 def test_paying_with_save_vehicle_remembers_the_plate(client):
     h, _ = login(client)
     start = datetime.fromtimestamp(time.time() + 7200, timezone.utc).isoformat()
-    z = client.get("/api/malls/orion-central/zones", query_string={"start": start, "hours": 1, "vehicle": "bike"}).get_json()["zones"]
+    z = client.get("/api/malls/phoenix-marketcity/zones", query_string={"start": start, "hours": 1, "vehicle": "bike"}).get_json()["zones"]
     slot = next(s["id"] for zz in z for s in zz["slots"] if s["state"] == "free")
     b = client.post("/api/holds", json={"slot_id": slot, "vehicle": "bike", "start": start, "hours": 1}, headers=h).get_json()
     out = client.post(f"/api/bookings/{b['id']}/pay", json={"vehicle_no": "KA05XY7777", "save_vehicle": True}, headers=h).get_json()
@@ -95,7 +95,7 @@ def seeded(tmp_path):
     p = str(tmp_path / "w.db"); db.init_db(p); c = db.connect(p)
     for i in (1, 2):
         c.execute("INSERT INTO users(phone,name,created_at) VALUES(?,?,?)", (f"90000000{i:02d}", f"User{i}", time.time()))
-    return c, c.execute("SELECT * FROM malls WHERE slug='orion-central'").fetchone()
+    return c, c.execute("SELECT * FROM malls WHERE slug='phoenix-marketcity'").fetchone()
 
 
 def test_waitlist_only_when_full_and_alert_fires_once_when_spots_open(tmp_path):
@@ -107,14 +107,14 @@ def test_waitlist_only_when_full_and_alert_fires_once_when_spots_open(tmp_path):
     features.join_waitlist(c, 1, mall, ad, "car"); features.join_waitlist(c, 1, mall, ad, "car")   # joining twice is harmless
     features.join_waitlist(c, 2, mall, ad, "car")
     assert len(features.list_waitlist(c, 1)) == 1
-    assert features.check_waitlists(c, {"orion-central": ad}) == 0        # still full: nothing sent
+    assert features.check_waitlists(c, {"phoenix-marketcity": ad}) == 0        # still full: nothing sent
     ad.free = 8
-    assert features.check_waitlists(c, {"orion-central": ad}) == 0        # 8% is still Almost full
+    assert features.check_waitlists(c, {"phoenix-marketcity": ad}) == 0        # 8% is still Almost full
     ad.free = 25
-    assert features.check_waitlists(c, {"orion-central": ad}) == 2        # both waiting users alerted
-    assert features.check_waitlists(c, {"orion-central": ad}) == 0        # and never twice
+    assert features.check_waitlists(c, {"phoenix-marketcity": ad}) == 2        # both waiting users alerted
+    assert features.check_waitlists(c, {"phoenix-marketcity": ad}) == 0        # and never twice
     items, unread = features.list_notifications(c, 1)
-    assert unread == 1 and "Orion Central" in items[0]["title"] and items[0]["link"] == "#/book/orion-central"
+    assert unread == 1 and "Phoenix Marketcity" in items[0]["title"] and items[0]["link"] == "#/book/phoenix-marketcity"
     features.mark_notifications_read(c, 1)
     assert features.list_notifications(c, 1)[1] == 0 and features.list_notifications(c, 2)[1] == 1   # read state is per user
     assert features.list_waitlist(c, 1) == []
@@ -126,18 +126,18 @@ def test_no_alert_while_the_feed_is_down_and_cancelled_waits_are_skipped(tmp_pat
     features.join_waitlist(c, 1, mall, ad, "car"); features.join_waitlist(c, 2, mall, ad, "car")
     features.leave_waitlist(c, 2, mall["id"])
     ad.free, ad.ok = 40, False
-    assert features.check_waitlists(c, {"orion-central": ad}) == 0        # numbers are stale: don't claim spots opened
+    assert features.check_waitlists(c, {"phoenix-marketcity": ad}) == 0        # numbers are stale: don't claim spots opened
     ad.ok = True
-    assert features.check_waitlists(c, {"orion-central": ad}) == 1        # only the user still waiting
+    assert features.check_waitlists(c, {"phoenix-marketcity": ad}) == 1        # only the user still waiting
 
 
 def test_waitlist_api(client):
     h, _ = login(client)
-    assert client.post("/api/malls/orion-central/waitlist", json={"vehicle": "car"}, headers=h).status_code == 409   # 142/600 free
-    r = client.post("/api/malls/garuda-square/waitlist", json={"vehicle": "car"}, headers=h)                         # 14/250 free
-    assert r.status_code == 201 and r.get_json()["waitlist"][0]["slug"] == "garuda-square"
+    assert client.post("/api/malls/phoenix-marketcity/waitlist", json={"vehicle": "car"}, headers=h).status_code == 409   # 142/600 free
+    r = client.post("/api/malls/lulu-mall/waitlist", json={"vehicle": "car"}, headers=h)                         # 14/250 free
+    assert r.status_code == 201 and r.get_json()["waitlist"][0]["slug"] == "lulu-mall"
     assert client.get("/api/me/notifications", headers=h).get_json() == {"notifications": [], "unread": 0}
-    assert client.delete("/api/malls/garuda-square/waitlist", headers=h).get_json()["waitlist"] == []
+    assert client.delete("/api/malls/lulu-mall/waitlist", headers=h).get_json()["waitlist"] == []
     assert client.post("/api/malls/nope/waitlist", json={}, headers=h).status_code == 404
     assert client.get("/api/me/notifications").status_code == 401
 
@@ -148,26 +148,26 @@ def ist_ts(y, m, d, hh):
 
 
 def test_busy_hints_follow_a_realistic_day():
-    wed = lambda h: features.busy_hint("orion-central", ist_ts(2027, 1, 6, h))      # a Wednesday
+    wed = lambda h: features.busy_hint("phoenix-marketcity", ist_ts(2027, 1, 6, h))      # a Wednesday
     assert wed(10)["level"] == "Quiet" and wed(19)["level"] in ("Busy", "Very busy")
     assert wed(19)["pct"] > wed(15)["pct"]
     h = wed(19)
     assert h["better"] and h["better"]["pct"] <= h["pct"] - 15 and "easier" in h["text"]
     assert len(h["hours"]) == len(features.OPEN_HOURS) and h["arrival_hour"] == 19
-    sat = features.busy_hint("orion-central", ist_ts(2027, 1, 9, 19))
+    sat = features.busy_hint("phoenix-marketcity", ist_ts(2027, 1, 9, 19))
     assert sat["pct"] >= h["pct"]                                                    # weekends are busier
-    small = features.busy_hint("garuda-square", ist_ts(2027, 1, 6, 19))
-    big = features.busy_hint("lakeview-mall", ist_ts(2027, 1, 6, 19))
+    small = features.busy_hint("lulu-mall", ist_ts(2027, 1, 6, 19))
+    big = features.busy_hint("vr-bengaluru", ist_ts(2027, 1, 6, 19))
     assert small["pct"] > big["pct"]                                                 # smaller mall fills faster
-    assert features.busy_hint("orion-central", ist_ts(2027, 1, 6, 6))["arrival_hour"] is None   # outside opening hours
+    assert features.busy_hint("phoenix-marketcity", ist_ts(2027, 1, 6, 6))["arrival_hour"] is None   # outside opening hours
 
 
 def test_busy_and_map_data_in_api(client):
     start = datetime.fromtimestamp(ist_ts(2027, 1, 6, 19), timezone.utc).isoformat()
     ms = client.get("/api/malls", query_string={"start": start}).get_json()["malls"]
-    assert len(ms) == 3 and all(m["lat"] and m["lng"] and m["directions_url"].startswith("https://www.google.com/maps/dir/") for m in ms)
+    assert len(ms) == 21 and all(m["lat"] and m["lng"] and m["directions_url"].startswith("https://www.google.com/maps/dir/") for m in ms)
     assert all(m["busy"]["level"] and m["busy"]["text"] for m in ms)
-    b = client.get("/api/malls/orion-central/busy", query_string={"start": start}).get_json()
+    b = client.get("/api/malls/phoenix-marketcity/busy", query_string={"start": start}).get_json()
     assert b["hours"] and b["text"]
     assert client.get("/api/malls/nope/busy").status_code == 404
 
@@ -186,7 +186,11 @@ def test_old_database_is_upgraded_without_losing_data(tmp_path):
     c = db.connect(p)
     assert {"name", "email"} <= db._cols(c, "users") and {"lat", "lng"} <= db._cols(c, "malls")
     assert c.execute("SELECT name FROM users WHERE phone='9111111111'").fetchone()[0] is None      # existing user kept, asked for a name later
-    assert c.execute("SELECT lat FROM malls WHERE slug='orion-central'").fetchone()[0] == pytest.approx(12.9698)
+    # the made-up mall from the first versions becomes the real one, in place (same row, so old bookings keep pointing at it)
+    r = c.execute("SELECT id, name, area, city, lat, lng FROM malls").fetchall()
+    assert [x["name"] for x in r if x["id"] == 1] == ["Phoenix Marketcity"] and r[0]["city"] == "Bengaluru"
+    assert r[0]["lat"] == pytest.approx(12.9969543) and r[0]["lng"] == pytest.approx(77.6965542)
+    assert c.execute("SELECT COUNT(*) FROM malls WHERE slug='orion-central'").fetchone()[0] == 0
 
 
 # ------------------------------------------------------------ optional licence / address / vehicle at signup
@@ -265,3 +269,71 @@ def test_database_from_the_previous_version_gains_the_new_columns(tmp_path):
     assert {"dl_number", "dl_expiry", "addr_line", "addr_city", "addr_pincode"} <= db._cols(c, "users") and {"model", "colour"} <= db._cols(c, "vehicles")
     assert c.execute("SELECT name, email FROM users").fetchone()[:] == ("Old User", "o@x.com")
     assert features.list_vehicles(c, 1)[0]["plate"] == "KA01AB1111"
+
+
+# ------------------------------------------------------------ the 21 malls in 7 cities
+CITY_BOX = {  # (lat min, lat max, lng min, lng max): a mall's pin must fall inside its own city, a cheap guard against typos
+    "Bengaluru": (12.8, 13.2, 77.4, 77.8), "Mumbai": (18.85, 19.30, 72.75, 73.05), "Delhi": (28.40, 28.90, 76.85, 77.40),
+    "Noida": (28.45, 28.65, 77.30, 77.45), "Kolkata": (22.45, 22.70, 88.25, 88.50), "Hyderabad": (17.2, 17.6, 78.2, 78.65),
+    "Dhanbad": (23.7, 23.9, 86.3, 86.55)}
+
+
+def test_catalogue_has_three_malls_in_each_of_seven_cities_with_pins_inside_their_city():
+    from yahalagao.catalogue import CATALOGUE
+    from yahalagao.adapters import ADAPTERS
+    assert len(CATALOGUE) == 21 == len(ADAPTERS) == len({m["slug"] for m in CATALOGUE})
+    by_city = {}
+    for m in CATALOGUE:
+        by_city.setdefault(m["city"], []).append(m)
+        lat0, lat1, lng0, lng1 = CITY_BOX[m["city"]]
+        assert lat0 < m["lat"] < lat1 and lng0 < m["lng"] < lng1, m["name"]
+        assert all(0 < free <= total for total, free in m["zones"].values()), m["name"]
+    assert {c: len(v) for c, v in by_city.items()} == {c: 3 for c in CITY_BOX}
+    assert len({(m["lat"], m["lng"]) for m in CATALOGUE}) == 21               # no two malls share a pin
+
+
+def test_directory_lists_every_mall_and_city_in_order(client):
+    d = client.get("/api/directory").get_json()
+    assert len(d["malls"]) == 21 and d["cities"] == ["Bengaluru", "Mumbai", "Delhi", "Noida", "Kolkata", "Hyderabad", "Dhanbad"]
+    assert {"slug", "name", "area", "city", "lat", "lng"} == set(d["malls"][0]) and "free" not in d["malls"][0]
+
+
+def test_search_matches_name_area_or_city_and_all_words_must_match(client):
+    names = lambda q: sorted(m["name"] for m in client.get("/api/malls", query_string={"q": q}).get_json()["malls"])
+    assert len(names("mumbai")) == 3 and len(names("DHANBAD")) == 3
+    assert names("saket") == ["Select Citywalk"]
+    assert names("phoenix mumbai") == ["Phoenix Marketcity"] and names("phoenix") == ["Phoenix Marketcity"] * 2
+    assert names("nowhere") == []
+
+
+def test_app_can_ask_for_only_the_malls_it_is_showing(client):
+    ms = client.get("/api/malls", query_string={"slugs": "quest-mall,lulu-mall"}).get_json()["malls"]
+    assert sorted(m["slug"] for m in ms) == ["lulu-mall", "quest-mall"]
+    assert all(m["city"] and m["free"] >= 0 and m["total"] > 0 for m in ms)
+
+
+def test_simulated_numbers_are_varied_and_sane(client):
+    ms = client.get("/api/malls").get_json()["malls"]
+    assert len({m["status_key"] for m in ms}) >= 2                            # not every mall looks the same
+    assert all(0 <= m["free"] <= m["total"] for m in ms)
+
+
+def test_existing_database_gains_the_new_malls_and_keeps_its_old_ones(tmp_path):
+    p = str(tmp_path / "three.db")
+    db.init_db(p)
+    c = db.connect(p)
+    for slug in [r[0] for r in c.execute("SELECT slug FROM malls WHERE id>3")]:          # pretend this is the previous version: only 3 malls
+        mid = c.execute("SELECT id FROM malls WHERE slug=?", (slug,)).fetchone()[0]
+        lot = c.execute("SELECT id FROM parking_lots WHERE mall_id=?", (mid,)).fetchone()[0]
+        zs = [z[0] for z in c.execute("SELECT id FROM zones WHERE lot_id=?", (lot,))]
+        for z in zs:
+            c.execute("DELETE FROM slots WHERE zone_id=?", (z,))
+        c.execute("DELETE FROM zones WHERE lot_id=?", (lot,)); c.execute("DELETE FROM parking_lots WHERE id=?", (lot,)); c.execute("DELETE FROM malls WHERE id=?", (mid,))
+    assert c.execute("SELECT COUNT(*) FROM malls").fetchone()[0] == 3
+    slot_before = c.execute("SELECT COUNT(*) FROM slots").fetchone()[0]
+    c.close()
+    db.init_db(p); db.init_db(p)                                                          # second start must add nothing more
+    c = db.connect(p)
+    assert c.execute("SELECT COUNT(*) FROM malls").fetchone()[0] == 21
+    assert c.execute("SELECT COUNT(*) FROM slots").fetchone()[0] == 21 * 3 * 36 > slot_before
+    assert [r[0] for r in c.execute("SELECT slug FROM malls WHERE id<=3")] == ["phoenix-marketcity", "vr-bengaluru", "lulu-mall"]
