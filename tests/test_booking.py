@@ -163,7 +163,7 @@ def test_demo_tools_can_be_switched_off(path, monkeypatch):
     from yahalagao.server import create_app
     monkeypatch.setenv("DEMO_MODE", "0")
     cl = create_app(path, simulate=False).test_client()
-    assert cl.get("/api/config").get_json() == {"demo_tools": False}
+    assert cl.get("/api/config").get_json()["demo_tools"] is False
     assert cl.post("/api/demo/feed/lulu-mall/toggle").status_code == 404
     monkeypatch.setenv("DEMO_MODE", "1")
     cl = create_app(path, simulate=False).test_client()

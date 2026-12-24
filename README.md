@@ -1,6 +1,6 @@
 # Yahalagao (demo)
 
-Live mall parking availability + slot booking. **Demo with fake data, runs locally only.**
+Live mall parking availability + slot booking. **A preview with simulated parking data.**
 Nothing here is deployed to yahalagao.com or any other domain.
 
 ## Run it
@@ -122,18 +122,35 @@ or later from the account sheet: **driving licence** (number + expiry), **vehicl
 Bengaluru, Mumbai, Delhi, Noida, Kolkata, Hyderabad and Dhanbad, three malls each (list: `yahalagao/catalogue.py`).
 Names, areas and map pins (the building centre, from Google Maps) are real. **The free-bay counts, prices and busy-time hints are simulated.**
 
-**Which malls the home page shows**
-1. **What was typed in the search box** (mall, area or city, e.g. "Mumbai", "Saket", "quest"), or a city button. This always wins, because someone
-   may be booking for a mall in another city. The city in the page heading comes from here.
-2. **Otherwise the visitor's live location** (only after they press *Near me* and allow it): the malls of the nearest city, nearest first,
-   if a mall is within 60 km. Otherwise the page says so and shows the mixed list.
-3. **Otherwise a mix:** 3 malls, each from a different city, picked once per visit.
+**Which malls the home page shows** (never more than a few cards, however many malls exist)
+1. **What was typed in the search box** (mall, area or city name, e.g. "Saket", "quest"), or the City dropdown (both can be combined, e.g. City = Kolkata + "quest"). This always wins, because someone
+   may be booking for a mall in another city. The city in the page heading comes from here. Results are drawn 6 at a time with a "Show more" button.
+2. **Otherwise the visitor's live location** (only after they press *Near me* and allow it): the 3 nearest malls in their city, with a
+   "See all N malls in {city}" button. Needs a mall within 60 km, otherwise the page says so and shows the featured malls.
+3. **Otherwise 3 featured malls**: random, each from a different metro city (`METROS` in `catalogue.py`), highlighted with a "Featured" label,
+   picked once per visit. This block is the place to grow into a dashboard later (cities covered, bookings made...).
 
-The heading says "Popular malls" until the visitor searches or shares their location. Distances ("≈ 3.2 km from you") appear only from a real
+The heading says "Featured malls" until the visitor searches or shares their location. Distances appear only from a real
 location and only when within 100 km. "km away" is never a fixed number.
 
-**Endpoints:** `GET /api/directory` (every mall without availability, plus the city list), `GET /api/malls?slugs=a,b,c` (availability for only
+**Pages are never stale:** `index.html` links `app.js` and `style.css` with a version, and the server tells browsers to re-check them on every visit,
+so a new deploy shows up at once instead of an old saved script talking to the new server.
+
+**The line under the heading:** before we know where the visitor is looking it says how much we cover ("7 cities · 21 malls covered"). Once the visitor
+searches or picks a city, or shares their location and a mall is within 60 km, it says "N spots free right now in {city}", the total over every mall in
+that city **whose live feed is up** (a mall that is down is left out, because its old count is not "free right now"). If nothing is
+left to count it says "All slots booked for {city}". It never shows a figure for the whole country.
+
+**Endpoints:** `GET /api/cities/<city>/summary` (free spots over all malls in a city), `GET /api/directory` (every mall without availability, plus the city and metro lists), `GET /api/malls?slugs=a,b,c` (availability for only
 the malls on screen), and `GET /api/malls?q=...` (every word must appear in the name, area or city).
 
 **Adding a mall:** add one row to `_ROWS` in `catalogue.py` (slug, name, area, city, lat, lng, size L/M/S). An existing database gets the new mall on the next start.
 **Changing a city's prices:** `CITY_RATES` in the same file.
+
+
+## The notice at the bottom of the page
+
+It says "Preview with simulated parking data". Change the words with the `DEMO_NOTICE` environment variable (on Render: Environment tab), or set it to an
+empty value to hide it, for example once real mall feeds are connected. No code change or redeploy of code is needed, only a restart.
+The "Simulate feed outage" link is a separate switch: it shows only when `DEMO_MODE=1`.
+(The sign-in step still says the OTP is fake and the payment step says no money is charged: those stay until real SMS and Razorpay are connected.)

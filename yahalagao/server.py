@@ -5,6 +5,7 @@ import segno
 from flask import Flask, Response, g, jsonify, request, send_from_directory
 from . import db, features, service
 from .adapters import ADAPTERS, start_simulator
+from .catalogue import METROS
 
 STATIC = os.path.join(db.ROOT, "static")
 DEMO_OTP = "123456"
@@ -12,6 +13,9 @@ DEMO_OTP = "123456"
 
 def create_app(db_path=None, simulate=True):
     db.init_db(db_path)
+    # The small notice at the bottom of every page. Set DEMO_NOTICE on the server to change it; set it to an empty value to hide it
+    # (for example once real mall feeds are connected).
+    notice = os.environ.get("DEMO_NOTICE", "Preview with simulated parking data").strip()
     demo_tools = os.environ.get("DEMO_MODE", "1") == "1"   # local default on; render.yaml sets it to 0 for the public site
     app = Flask(__name__, static_folder=STATIC, static_url_path="")
     if simulate:
@@ -90,7 +94,24 @@ def create_app(db_path=None, simulate=True):
     # ---------- pages / health ----------
     @app.get("/")
     def index():
-        return send_from_directory(STATIC, "index.html")
+        # The script and stylesheet links carry a version (their file times), so a new deploy is picked up at once
+        # instead of the browser mixing an old saved script with the new server.
+        html = open(os.path.join(STATIC, "index.html"), encoding="utf-8").read()
+        for f in ("app.js", "style.css"):
+            v = int(os.path.getmtime(os.path.join(STATIC, f)))
+            html = html.replace(f'"/{f}"', f'"/{f}?v={v}"')
+        return Response(html, mimetype="text/html")
+
+    @app.after_request
+    def cache_rules(resp):
+        p = request.path
+        if p.startswith("/vendor/"):
+            resp.headers["Cache-Control"] = "public, max-age=604800"      # the bundled map library never changes
+        elif p.startswith("/api/"):
+            resp.headers["Cache-Control"] = "no-store"
+        else:
+            resp.headers["Cache-Control"] = "no-cache"                    # always check with the server (a cheap 304 when unchanged)
+        return resp
 
     @app.get("/api/health")
     def health():
@@ -190,7 +211,19 @@ def create_app(db_path=None, simulate=True):
         """Light list of every mall (no availability): the app uses it to search by name, area or city and to find the nearest city."""
         rows = g.db.execute("SELECT slug,name,area,city,lat,lng FROM malls ORDER BY id").fetchall()
         cities = list(dict.fromkeys(r["city"] for r in rows))
-        return jsonify(malls=[dict(r) for r in rows], cities=cities)
+        return jsonify(malls=[dict(r) for r in rows], cities=cities, metros=[c for c in cities if c in METROS])
+
+    @app.get("/api/cities/<path:city>/summary")
+    def city_summary(city):
+        """Free spots across EVERY mall in one city (the home page only draws a few of them, so it cannot add them up itself)."""
+        now, start, end, hours, vehicle = window()
+        rows = [m for m in g.db.execute("SELECT * FROM malls ORDER BY id") if m["city"].lower() == city.strip().lower()]
+        if not rows:
+            return jsonify(error="no_such_city", message="We don't have malls in that city yet."), 404
+        av = [service.mall_availability(g.db, m, ADAPTERS[m["slug"]], start, end, now) for m in rows]
+        live = [a for a in av if a["feed_ok"]]       # a mall we cannot reach is left out: its old numbers are not "free right now"
+        return jsonify(city=rows[0]["city"], malls=len(av), live_malls=len(live), feeds_down=len(av) - len(live),
+                       free=sum(a["free"] for a in live), total=sum(a["total"] for a in live), server_time=now)
 
     @app.get("/api/malls")
     def malls():
@@ -299,7 +332,7 @@ def create_app(db_path=None, simulate=True):
 
     @app.get("/api/config")
     def config():
-        return jsonify(demo_tools=demo_tools)
+        return jsonify(demo_tools=demo_tools, notice=notice)
 
     # ---------- demo only (404 unless DEMO_MODE=1) ----------
     @app.post("/api/demo/feed/<slug>/toggle")

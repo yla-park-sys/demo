@@ -13,7 +13,7 @@ const lvClass = l => 'lv-' + String(l).toLowerCase().replace(/\s+/g, '');
 
 function defaultSearch() {
   const d = new Date(Date.now() + 15 * 60000); d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
-  return { q: '', date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, hours: 2, vehicle: 'car' };
+  return { q: '', city: '', date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, hours: 2, vehicle: 'car' };
 }
 const S = {
   token: localStorage.getItem('yl_token'), user: JSON.parse(localStorage.getItem('yl_user') || 'null'),
@@ -211,68 +211,87 @@ function setEyebrow() {
   el.innerHTML = `${hi}${city ? esc(city) + ' · ' : ''}Live parking`;
 }
 const norm = t => String(t || '').toLowerCase();
-const NEAR_KM = 60, SHOW_KM = 100;
-function featuredSlugs() {            // 3 malls, each from a different city, chosen once per visit
+const NEAR_KM = 60, SHOW_KM = 100, FEATURED = 3, PAGE = 6;
+/* Featured: 3 random malls from 3 different METRO cities, chosen once per visit. Only these 3 are drawn on the home page,
+   so the page stays the same size however many malls there are. */
+function featuredSlugs() {
   const dir = S.dir.malls;
-  try { const k = JSON.parse(sessionStorage.getItem('yl_featured') || 'null'); if (Array.isArray(k) && k.length === 3 && k.every(x => dir.some(m => m.slug === x))) return k; } catch (e) { /* choose again */ }
-  const cities = [...S.dir.cities].sort(() => Math.random() - .5).slice(0, 3);
+  try { const k = JSON.parse(sessionStorage.getItem('yl_featured') || 'null'); if (Array.isArray(k) && k.length === FEATURED && k.every(x => dir.some(m => m.slug === x))) return k; } catch (e) { /* choose again */ }
+  const shuffle = a => [...a].sort(() => Math.random() - .5);
+  const metros = S.dir.metros && S.dir.metros.length ? S.dir.metros : S.dir.cities;
+  const cities = [...shuffle(metros), ...shuffle(S.dir.cities.filter(c => !metros.includes(c)))].slice(0, FEATURED);   // other cities only if there are too few metros
   const pick = cities.map(c => { const ms = dir.filter(m => m.city === c); return ms[Math.floor(Math.random() * ms.length)].slug; });
   sessionStorage.setItem('yl_featured', JSON.stringify(pick)); return pick;
 }
-/* Which malls to show: 1) what was typed in the search box, 2) else the city the visitor is in (live location), 3) else a mix of cities. */
-function selection() {
+/* Which malls to show: 1) what was typed in the search box, 2) else the nearest malls to the visitor (live location),
+   3) else the featured malls. `total` is how many exist for that choice; only a few are drawn (see `limit`). */
+function selection(limit) {
   const dir = S.dir.malls, q = norm(S.search.q).split(/\s+/).filter(Boolean);
-  if (q.length) {
-    const hits = dir.filter(m => { const h = norm(`${m.name} ${m.area} ${m.city}`); return q.every(w => h.includes(w)); });
-    const cs = [...new Set(hits.map(m => m.city))], city = cs.length === 1 ? cs[0] : null;
-    return { mode: 'search', city, malls: hits, title: city ? `Malls in ${city}` : 'Search results' };
+  const pickedCity = S.dir.cities.includes(S.search.city) ? S.search.city : '';
+  if (q.length || pickedCity) {
+    const hits = dir.filter(m => (!pickedCity || m.city === pickedCity) && q.every(w => norm(`${m.name} ${m.area} ${m.city}`).includes(w)));
+    const ordered = S.loc ? [...hits].sort((a, b) => distKm(a) - distKm(b)) : hits;
+    const cs = [...new Set(hits.map(m => m.city))], city = pickedCity || (cs.length === 1 ? cs[0] : null);
+    return { mode: 'search', city, malls: ordered.slice(0, limit), total: hits.length, title: city ? `Malls in ${city}` : 'Search results' };
   }
   if (S.loc) {
-    const n = dir.map(m => ({ m, d: distKm(m) })).sort((a, b) => a.d - b.d)[0];
-    if (n && n.d <= NEAR_KM) return { mode: 'near', city: n.m.city, malls: dir.filter(m => m.city === n.m.city), title: 'Malls near you' };
+    const all = dir.map(m => ({ m, d: distKm(m) })).sort((a, b) => a.d - b.d);
+    if (all[0] && all[0].d <= NEAR_KM) {
+      const city = all[0].m.city, inCity = all.filter(x => x.m.city === city).map(x => x.m);
+      return { mode: 'near', city, malls: inCity.slice(0, FEATURED), total: inCity.length, title: 'Malls near you' };
+    }
   }
   const f = featuredSlugs();
-  return { mode: 'featured', city: null, malls: f.map(x => dir.find(m => m.slug === x)), title: 'Popular malls',
-           note: S.loc ? 'We have no malls within 60 km of you yet. Search a city above to see its malls.' : '' };
+  return { mode: 'featured', city: null, malls: f.map(x => dir.find(m => m.slug === x)), total: FEATURED, title: 'Featured malls',
+           note: S.loc ? 'We have no malls within 60 km of you yet. Search a city above to see its malls.' : 'A few popular malls. Search a city, area or mall above to find more.' };
 }
 function viewHome() {
   const s = S.search, hi = S.user && S.user.name ? `Hi, ${esc(firstName(S.user.name))} · ` : '';
-  let map = null, markers = {}, mapKey = '', youMarker = null;
+  let map = null, markers = {}, mapKey = '', youMarker = null, limit = PAGE;
   $('#app').innerHTML = `<section class="hero"><div class="eyebrow" id="eyebrow">${hi}Live parking</div>
   <h1>Park before you <em>arrive.</em></h1><p>See free bays at the mall in real time, hold one for 10 minutes and drive straight in.</p>
-  <div class="stat"><i class="pulse"></i><span id="stat">Checking live availability…</span></div><svg viewBox="0 0 460 300" aria-hidden="true"><g fill="none" stroke="#5eead4" stroke-opacity=".35" stroke-width="3"><path d="M20 40h420M20 150h420M20 260h420"/><path d="M60 40v110M130 40v110M200 40v110M270 40v110M340 40v110M410 40v110M60 150v110M130 150v110M200 150v110M270 150v110M340 150v110M410 150v110"/></g><rect x="206" y="48" width="58" height="94" rx="14" fill="#5eead4"/><rect x="216" y="70" width="38" height="26" rx="6" fill="#0a2a2d"/><g fill="#ffffff1f"><rect x="66" y="158" width="58" height="94" rx="14"/><rect x="346" y="48" width="58" height="94" rx="14"/><rect x="276" y="158" width="58" height="94" rx="14"/></g><circle cx="235" cy="212" r="26" fill="#fff"/><text x="235" y="222" text-anchor="middle" font-size="30" font-weight="800" fill="#0f766e" font-family="sans-serif">P</text></svg></section>
+  <div class="stat"><i class="pulse"></i><span id="stat">Loading malls…</span></div><svg viewBox="0 0 460 300" aria-hidden="true"><g fill="none" stroke="#5eead4" stroke-opacity=".35" stroke-width="3"><path d="M20 40h420M20 150h420M20 260h420"/><path d="M60 40v110M130 40v110M200 40v110M270 40v110M340 40v110M410 40v110M60 150v110M130 150v110M200 150v110M270 150v110M340 150v110M410 150v110"/></g><rect x="206" y="48" width="58" height="94" rx="14" fill="#5eead4"/><rect x="216" y="70" width="38" height="26" rx="6" fill="#0a2a2d"/><g fill="#ffffff1f"><rect x="66" y="158" width="58" height="94" rx="14"/><rect x="346" y="48" width="58" height="94" rx="14"/><rect x="276" y="158" width="58" height="94" rx="14"/></g><circle cx="235" cy="212" r="26" fill="#fff"/><text x="235" y="222" text-anchor="middle" font-size="30" font-weight="800" fill="#0f766e" font-family="sans-serif">P</text></svg></section>
   <form id="f" class="search">
-    <label>Mall, area or city<input name="q" value="${esc(s.q)}" placeholder="e.g. Mumbai, Saket, Quest Mall" autocomplete="off"></label>
-    <div class="citybar" id="cities" aria-label="Cities"></div>
+    <div class="qrow">
+      <label>Mall or area<input name="q" value="${esc(s.q)}" placeholder="e.g. Saket" autocomplete="off"></label>
+      <label>City<select name="city" id="city"><option value="">All cities</option>${s.city ? `<option value="${esc(s.city)}" selected>${esc(s.city)}</option>` : ''}</select></label>
+    </div>
     <div class="row"><label>Date<input type="date" name="date" value="${s.date}" required></label>
     <label>Arrival time<input type="time" name="time" value="${s.time}" required></label></div>
     <div class="row"><label>Duration<select name="hours">${[1, 2, 3, 4, 5, 6, 8, 10].map(h => `<option value="${h}" ${h == s.hours ? 'selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}</select></label>
     <div class="field"><span>Vehicle</span><div class="chips">${[['car', 'Car'], ['bike', 'Bike'], ['ev', 'EV']].map(([v, l]) => `<label class="chip"><input type="radio" name="vehicle" value="${v}" ${s.vehicle === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div></div>
     <button class="btn" type="submit">Search parking</button></form>
-  <div class="sec"><h2 id="title">Popular malls</h2><span class="live"><i class="pulse sm"></i>Live · refreshes every 5 sec</span></div>
+  <div class="sec"><h2 id="title">Featured malls</h2><span class="live"><i class="pulse sm"></i>Live · refreshes every 5 sec</span></div>
   <div class="toolbar"><button type="button" class="pill sm" id="near">📍 Near me</button>
     <div class="seg" role="group" aria-label="View"><button type="button" data-v="list">List</button><button type="button" data-v="map">Map</button></div></div>
   <p class="muted small" id="note" hidden></p>
   <div id="list"><div class="mall sk"></div><div class="mall sk"></div><div class="mall sk"></div></div>
+  <div id="morebar"></div>
   <div id="mapwrap" hidden><div id="map" role="application" aria-label="Map of malls"></div><p class="muted small">Map data © OpenStreetMap contributors. Pins show free spots.</p></div>`;
   const f = $('#f');
-  const read = () => { const d = Object.fromEntries(new FormData(f)); S.search = { ...d, hours: +d.hours }; sessionStorage.setItem('yl_search', JSON.stringify(S.search)); };
-  f.onsubmit = e => { e.preventDefault(); read(); load(); };
-  f.onchange = () => { read(); load(); };
-  let typing; f.q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { read(); load(); }, 250); });
-  function drawCities() {
-    $('#cities').innerHTML = S.dir.cities.map(c => `<button type="button" class="pill sm ${norm(S.search.q).trim() === norm(c) ? 'on' : ''}" data-city="${esc(c)}">${esc(c)}</button>`).join('');
-  }
-  $('#cities').onclick = e => {
-    const b = e.target.closest('[data-city]'); if (!b) return;
-    f.q.value = norm(S.search.q).trim() === norm(b.dataset.city) ? '' : b.dataset.city;     // tap again to clear
-    read(); load();
+  /* read() returns true only when the form really changed. Reloading on every blur would redraw the buttons under a finger
+     that is about to tap "Show more" and the tap would be lost. */
+  const read = () => {
+    const d = Object.fromEntries(new FormData(f)), next = { ...d, hours: +d.hours };
+    if (JSON.stringify(next) === JSON.stringify(S.search)) return false;
+    if (norm(d.q) !== norm(S.search.q) || (d.city || '') !== (S.search.city || '')) limit = PAGE;
+    S.search = next; sessionStorage.setItem('yl_search', JSON.stringify(S.search)); return true;
   };
+  f.onsubmit = e => { e.preventDefault(); read(); load(); };
+  f.onchange = () => { if (read()) load(); };
+  let typing; f.q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { if (read()) load(); }, 250); });
+  function fillCities() {               // the city list comes from the server, so adding a city needs no change here
+    const el = $('#city'), want = ['', ...S.dir.cities];
+    if ([...el.options].map(o => o.value).join('|') !== want.join('|')) {
+      el.innerHTML = want.map(c => `<option value="${esc(c)}">${c ? esc(c) : 'All cities'}</option>`).join('');
+    }
+    el.value = S.search.city && S.dir.cities.includes(S.search.city) ? S.search.city : '';
+  }
 
   async function load() {
     try {
       if (!S.dir) S.dir = await api('/directory');
-      const sel = S.sel = selection(); drawCities(); setEyebrow();
+      const sel = S.sel = selection(limit); fillCities(); setEyebrow(); drawMore(sel); setStat(sel);
       $('#title').textContent = sel.title; const nt = $('#note'); nt.textContent = sel.note || ''; nt.hidden = !sel.note;
       if (!sel.malls.length) { S.malls = []; list([]); return; }
       const q = new URLSearchParams({ slugs: sel.malls.map(m => m.slug).join(','), start: startISO(), hours: S.search.hours, vehicle: S.search.vehicle });
@@ -281,14 +300,36 @@ function viewHome() {
       S.fetchedAt = Date.now(); S.malls = d.malls; list(d.malls);
     } catch (e) { $('#list').innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
   }
+  /* The pill under the heading: how much we cover (before we know where the visitor is looking), or how many spots are free in
+     the one city they are looking at (from their search, else their live location). Never a number for "all of India". */
+  async function setStat(sel) {
+    const d = S.dir, cover = `<b>${d.cities.length}</b> cities · <b>${d.malls.length}</b> malls covered`, el = $('#stat');
+    if (!sel.city) { el.innerHTML = cover; return; }
+    try {
+      const c = await api(`/cities/${encodeURIComponent(sel.city)}/summary?` + new URLSearchParams({ start: startISO(), hours: S.search.hours, vehicle: S.search.vehicle }));
+      if (S.sel !== sel) return;
+      el.innerHTML = c.live_malls && c.free > 0 ? `<b>${c.free}</b> spot${c.free === 1 ? '' : 's'} free right now in ${esc(c.city)}` : `All slots booked for ${esc(c.city)}`;
+    } catch (e) { if (S.sel === sel) el.innerHTML = cover; }
+  }
+  function drawMore(sel) {              // "show more" for long search results, "see all" from the nearest-malls view
+    const rest = sel.total - sel.malls.length, el = $('#morebar');
+    if (rest <= 0 || sel.mode === 'featured') { if (el.innerHTML) el.innerHTML = ''; return; }
+    const html = sel.mode === 'search'
+      ? `<button type="button" class="btn ghost more" data-more="1">Show ${Math.min(PAGE, rest)} more <span class="muted">· ${rest} not shown</span></button>`
+      : `<button type="button" class="btn ghost more" data-all="${esc(sel.city)}">See all ${sel.total} malls in ${esc(sel.city)}</button>`;
+    if (el.innerHTML !== html) el.innerHTML = html;
+  }
+  $('#morebar').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.more) { limit += PAGE; load(); }
+    else if (b.dataset.all) { f.q.value = ''; f.city.value = b.dataset.all; read(); load(); }
+  };
   function list(ms) {
-    const tf = ms.reduce((t, m) => t + m.free, 0);
-    $('#stat').innerHTML = ms.length ? `<b>${tf}</b> spots free right now across ${ms.length} mall${ms.length > 1 ? 's' : ''}` : 'No malls match your search';
     const shown = S.loc && S.sel && S.sel.mode !== 'featured' ? [...ms].sort((a, b) => distKm(a) - distKm(b)) : ms;
     $('#list').innerHTML = shown.length ? shown.map(m => {
       const waiting = S.waitlist.some(w => w.slug === m.slug), d = distKm(m);
-      return `<article class="mall"><div class="mh"><div><h3>${esc(m.name)}</h3>
-      <p class="muted">${esc(m.area)} · ${esc(m.city)}${d <= SHOW_KM ? ' · ≈ ' + d.toFixed(1) + ' km from you' : ''}</p></div><span class="badge ${m.status_key}"><i class="dot"></i>${m.status}</span></div>
+      return `<article class="mall${S.sel && S.sel.mode === 'featured' ? ' featured' : ''}${m.feed_ok ? '' : ' unavail'}"><div class="mh"><div>${S.sel && S.sel.mode === 'featured' ? '<span class="kicker">★ Featured</span>' : ''}<h3>${esc(m.name)}</h3>
+      <p class="muted">${esc(m.area)} · ${esc(m.city)}${d <= SHOW_KM ? ' · ≈ ' + d.toFixed(1) + ' km from you' : ''}</p></div>${m.feed_ok ? `<span class="badge ${m.status_key}"><i class="dot"></i>${m.status}</span>` : '<span class="badge off"><i class="dot"></i>Currently unavailable</span>'}</div>
       <div class="count"><b>${m.free}</b> of ${m.total} free</div>
       <div class="bar" role="img" aria-label="${Math.round((1 - m.pct) * 100)}% full"><i class="${m.status_key}" style="width:${Math.round((1 - m.pct) * 100)}%"></i></div>
       <div class="mf"><span>First hour <b>${inr(m.first_hour_rate)}</b></span><span class="muted">Updated <span class="ago" data-age="${m.age_sec}"></span></span></div>
@@ -390,7 +431,7 @@ async function viewBook(slug) {
   function drawTop() {
     const d = st.data, a = d.availability, z = d.zones[st.level];
     $('#head').innerHTML = `<h1>${esc(a.name)}</h1><p class="muted">${fmt(d.start)} · ${d.hours} hour${d.hours > 1 ? 's' : ''} · ${d.vehicle.toUpperCase()}</p>
-      <p><span class="badge ${a.status_key}">${a.status}</span> <b>${a.free}</b> of ${a.total} free · <span class="muted">updated <span class="ago" data-age="${a.age_sec}"></span></span></p>
+      <p>${a.feed_ok ? `<span class="badge ${a.status_key}">${a.status}</span>` : '<span class="badge off">Currently unavailable</span>'} <b>${a.free}</b> of ${a.total} free · <span class="muted">updated <span class="ago" data-age="${a.age_sec}"></span></span></p>
       <p><a class="dirlink" href="${esc(a.directions_url)}" target="_blank" rel="noopener">Get directions ↗</a></p>
       ${a.feed_ok ? '' : `<p class="warn">${esc(a.message)}</p>`}`;
     $('#tabs').innerHTML = d.zones.map((zz, i) => `<button class="tab ${i === st.level ? 'on' : ''}" data-i="${i}">${esc(zz.name)}<small>${zz.free_slots} free</small></button>`).join('');
@@ -507,7 +548,7 @@ $('#outage').onclick = async () => {
   const r = await api(`/demo/feed/${slug}/toggle`, { method: 'POST' }), name = ($('#outage').textContent.match(/^Simulate (.*) feed outage$/) || [])[1] || 'The mall';
   toast(r.down ? `${name} feed is now DOWN` : `${name} feed is back`);
 };
-api('/config').then(c => { $('#outage').hidden = !c.demo_tools; }).catch(() => {});
+api('/config').then(c => { $('#outage').hidden = !c.demo_tools; $('#notice').textContent = c.notice || ''; $('#notice').hidden = !c.notice; }).catch(() => {});
 addEventListener('hashchange', route); authBtn();
 if (S.token) api('/me').then(u => { setUser(u); afterAuth(); if (!u.profile_complete) openProfile({ first: true }); }).catch(() => {});
 route();

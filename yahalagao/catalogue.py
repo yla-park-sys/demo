@@ -8,6 +8,8 @@ import random
 
 SIZES = {"L": (240, 240, 160), "M": (160, 160, 100), "S": (100, 100, 60)}
 LEVELS = ("Ground", "Basement 1", "Basement 2")
+# The featured malls on the home page are picked from these cities. Add "Chennai", "Pune"... here when you add their malls.
+METROS = ("Mumbai", "Delhi", "Bengaluru", "Kolkata", "Hyderabad")
 CITY_RATES = {"Mumbai": (60, 50), "Delhi": (50, 40), "Noida": (40, 30), "Kolkata": (40, 30), "Hyderabad": (40, 30), "Dhanbad": (20, 15)}
 
 # slug, name, area, city, lat, lng, size

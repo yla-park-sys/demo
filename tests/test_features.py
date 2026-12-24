@@ -337,3 +337,83 @@ def test_existing_database_gains_the_new_malls_and_keeps_its_old_ones(tmp_path):
     assert c.execute("SELECT COUNT(*) FROM malls").fetchone()[0] == 21
     assert c.execute("SELECT COUNT(*) FROM slots").fetchone()[0] == 21 * 3 * 36 > slot_before
     assert [r[0] for r in c.execute("SELECT slug FROM malls WHERE id<=3")] == ["phoenix-marketcity", "vr-bengaluru", "lulu-mall"]
+
+
+# ------------------------------------------------------------ featured metros and never-stale pages
+def test_directory_names_the_metro_cities_for_the_featured_malls(client):
+    d = client.get("/api/directory").get_json()
+    assert d["metros"] == ["Bengaluru", "Mumbai", "Delhi", "Kolkata", "Hyderabad"]          # Noida and Dhanbad are not metros
+    assert set(d["metros"]) <= set(d["cities"])
+
+
+def test_pages_are_never_served_from_a_stale_browser_copy(client):
+    home = client.get("/")
+    assert home.headers["Cache-Control"] == "no-cache"
+    html = home.get_data(as_text=True)
+    import re
+    assert re.search(r'/app\.js\?v=\d+', html) and re.search(r'/style\.css\?v=\d+', html)   # versioned links: a deploy shows up at once
+    assert client.get("/app.js").headers["Cache-Control"] == "no-cache"
+    assert client.get("/api/malls").headers["Cache-Control"] == "no-store"
+    assert "max-age" in client.get("/vendor/leaflet/leaflet.js").headers["Cache-Control"]
+
+
+# ------------------------------------------------------------ city totals for the home-page line
+def test_city_summary_adds_up_every_mall_in_the_city(client):
+    c = client.get("/api/cities/Mumbai/summary").get_json()
+    ms = client.get("/api/malls", query_string={"q": "mumbai"}).get_json()["malls"]
+    assert c["city"] == "Mumbai" and c["malls"] == 3 == len(ms)
+    assert c["free"] == sum(m["free"] for m in ms) and c["total"] == sum(m["total"] for m in ms) and c["feeds_down"] == 0
+    one = client.get("/api/malls", query_string={"slugs": ms[0]["slug"]}).get_json()["malls"][0]["free"]
+    assert c["free"] > one                                              # the city number is not just one mall's
+
+
+def test_city_summary_ignores_case_and_rejects_unknown_cities(client):
+    assert client.get("/api/cities/dELHI/summary").get_json()["city"] == "Delhi"
+    assert client.get("/api/cities/Pune/summary").status_code == 404
+
+
+def test_city_summary_counts_malls_whose_feed_is_down(client):
+    from yahalagao.adapters import ADAPTERS
+    ADAPTERS["quest-mall"].down = True
+    try:
+        c = client.get("/api/cities/Kolkata/summary").get_json()
+    finally:
+        ADAPTERS["quest-mall"].down = False
+    assert c["feeds_down"] == 1 and c["malls"] == 3
+
+
+def test_city_total_leaves_out_malls_whose_feed_is_down(client):
+    from yahalagao.adapters import ADAPTERS
+    ms = {m["slug"]: m["free"] for m in client.get("/api/malls", query_string={"q": "kolkata"}).get_json()["malls"]}
+    ADAPTERS["quest-mall"].down = True
+    try:
+        c = client.get("/api/cities/Kolkata/summary").get_json()
+    finally:
+        ADAPTERS["quest-mall"].down = False
+    assert c["malls"] == 3 and c["live_malls"] == 2 and c["feeds_down"] == 1
+    assert c["free"] == sum(v for k, v in ms.items() if k != "quest-mall")        # Quest Mall's last count is not included
+
+
+def test_city_total_when_every_mall_in_it_is_down(client):
+    from yahalagao.adapters import ADAPTERS
+    slugs = ("select-citywalk", "dlf-promenade", "pacific-mall-tagore-garden")
+    for s in slugs:
+        ADAPTERS[s].down = True
+    try:
+        c = client.get("/api/cities/Delhi/summary").get_json()
+    finally:
+        for s in slugs:
+            ADAPTERS[s].down = False
+    assert c["live_malls"] == 0 and c["free"] == 0 and c["feeds_down"] == 3
+
+
+def test_footer_notice_is_a_server_setting(tmp_path, monkeypatch):
+    from yahalagao.server import create_app
+    def cfg():
+        return create_app(str(tmp_path / "n.db"), simulate=False).test_client().get("/api/config").get_json()
+    monkeypatch.delenv("DEMO_NOTICE", raising=False)
+    assert cfg()["notice"] == "Preview with simulated parking data"
+    monkeypatch.setenv("DEMO_NOTICE", "Pilot with Phoenix Marketcity")
+    assert cfg()["notice"] == "Pilot with Phoenix Marketcity"
+    monkeypatch.setenv("DEMO_NOTICE", "   ")
+    assert cfg()["notice"] == ""

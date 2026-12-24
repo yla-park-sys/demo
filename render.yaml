@@ -12,3 +12,5 @@ services:
         value: 3.12.3
       - key: DEMO_MODE      # 0 = hide demo-only tools (feed outage switch) on the public site
         value: "0"
+      - key: DEMO_NOTICE    # the small line at the bottom of every page; empty = hide it (e.g. once real mall feeds are connected)
+        value: Preview with simulated parking data

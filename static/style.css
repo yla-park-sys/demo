@@ -17,7 +17,9 @@ nav a:hover{color:var(--ink)}nav a.on{color:var(--teal);border-bottom-color:var(
 .pill:hover{border-color:var(--teal)}
 .link{background:none;border:0;font:inherit;color:var(--mut);text-decoration:underline;text-underline-offset:3px;padding:10px;min-height:44px;cursor:pointer}
 main{max-width:1120px;margin:0 auto;padding:0 20px 24px}
-footer{max-width:1120px;margin:0 auto;padding:12px 20px 40px;color:var(--mut);font-size:.9rem}
+footer{max-width:1120px;margin:0 auto;padding:12px 20px 40px;color:var(--mut);font-size:.82rem;letter-spacing:.01em}
+footer #notice{opacity:.85}
+footer #notice:not([hidden])+#outage:not([hidden])::before{content:'·';margin:0 8px;color:var(--mut)}
 .muted{color:var(--mut)}.small{font-size:.85rem}
 
 /* hero */
@@ -64,6 +66,8 @@ input:focus,select:focus,button:focus-visible,a:focus-visible{outline:3px solid 
 .mh{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
 .mh{min-height:3.7rem}.mh h3{margin:0;font-size:1.3rem}.mh p{margin:2px 0 0}
 .badge{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:99px;font-size:.8rem;font-weight:700;white-space:nowrap}
+.badge.off{background:#e9eeee;color:#4b5b60}.badge.off .dot{background:#8a9a9f}
+.mall.unavail .count,.mall.unavail .bar{opacity:.55}
 .badge.plenty{background:#d9f5ef;color:#0a6b5f}.badge.filling{background:#fdeccb;color:#8a5200}.badge.full{background:#fbdcdc;color:#a02323}
 .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
 .count{margin:18px 0 10px;color:var(--mut)}.count b{font:800 2.8rem/1 var(--fd);letter-spacing:-.04em;color:var(--ink)}
@@ -214,11 +218,13 @@ details.more .ic{font-size:1.2rem}
 .more-body{display:grid;gap:12px;padding:2px 14px 14px}
 @media(max-width:420px){.more-body .two{grid-template-columns:1fr}}
 
-/* city quick-picks under the search box */
-.citybar{display:flex;gap:8px;overflow-x:auto;padding:2px 0 4px;margin:-2px 0 2px;scrollbar-width:none}
-.citybar::-webkit-scrollbar{display:none}
-.citybar .pill{flex:0 0 auto;min-height:40px;padding:0 14px;font-size:.88rem}
-.pill.on{background:var(--teal);border-color:var(--teal);color:#fff}
 
 /* the search box and the city chips each get a full-width row; date/time, duration/vehicle and the button share the next row */
-.search>label:first-child,.citybar{grid-column:1/-1}
+.search>.qrow{grid-column:1/-1;display:grid;grid-template-columns:1fr minmax(170px,28%);gap:14px}
+@media(max-width:620px){.search>.qrow{grid-template-columns:1fr 1fr;gap:10px}.qrow>*{min-width:0}}
+
+/* featured malls: the highlighted trio on the home page */
+.mall.featured{border:2px solid var(--teal);background:linear-gradient(180deg,#f2fbf9 0,#fff 90px);box-shadow:0 2px 4px #0f766e22,0 18px 38px -18px #0f766e88}
+.kicker{display:inline-block;margin:0 0 6px;padding:3px 10px;border-radius:99px;background:var(--teal);color:#fff;font:700 .72rem var(--fb);letter-spacing:.06em;text-transform:uppercase}
+#morebar{display:grid;margin-top:14px}
+#morebar .more{width:100%}
