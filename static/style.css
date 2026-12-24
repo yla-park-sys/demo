@@ -220,7 +220,7 @@ details.more .ic{font-size:1.2rem}
 
 
 /* the search box and the city chips each get a full-width row; date/time, duration/vehicle and the button share the next row */
-.search>.qrow{grid-column:1/-1;display:grid;grid-template-columns:1fr minmax(170px,28%);gap:14px}
+.search>.qrow{grid-column:1/-1;display:grid;grid-template-columns:minmax(170px,28%) 1fr;gap:14px}
 @media(max-width:620px){.search>.qrow{grid-template-columns:1fr 1fr;gap:10px}.qrow>*{min-width:0}}
 
 /* featured malls: the highlighted trio on the home page */

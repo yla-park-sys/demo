@@ -154,3 +154,11 @@ It says "Preview with simulated parking data". Change the words with the `DEMO_N
 empty value to hide it, for example once real mall feeds are connected. No code change or redeploy of code is needed, only a restart.
 The "Simulate feed outage" link is a separate switch: it shows only when `DEMO_MODE=1`.
 (The sign-in step still says the OTP is fake and the payment step says no money is charged: those stay until real SMS and Razorpay are connected.)
+
+## Vehicle number check (v2.4)
+Every place a vehicle number is entered (booking, saved vehicles, sign-up) accepts only Indian formats:
+standard RTO series (`KA 01 AB 1234`, state code + 1-2 digit RTO + 1-3 letters + 4 digits) and Bharat series
+(`22 BH 1234 AA`, no letters I or O). Case, spaces and dashes are ignored, and numbers are stored spaced the usual way.
+The rule lives in `yahalagao/plates.py` (server) and is mirrored in `static/app.js` (instant message). It checks the
+*shape* only; confirming a number is really registered would need the government Vahan service. Army, diplomatic and
+temporary-registration plates are not accepted yet.

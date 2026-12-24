@@ -78,7 +78,7 @@ def test_paying_with_save_vehicle_remembers_the_plate(client):
     out = client.post(f"/api/bookings/{b['id']}/pay", json={"vehicle_no": "KA05XY7777", "save_vehicle": True}, headers=h).get_json()
     assert out["status"] == "paid" and out["vehicle_saved"]
     v = client.get("/api/me/vehicles", headers=h).get_json()["vehicles"][0]
-    assert v["plate"] == "KA05XY7777" and v["vehicle_type"] == "bike"
+    assert v["plate"] == "KA 05 XY 7777" and v["vehicle_type"] == "bike"
 
 
 # ------------------------------------------------------------ waitlist
@@ -417,3 +417,28 @@ def test_footer_notice_is_a_server_setting(tmp_path, monkeypatch):
     assert cfg()["notice"] == "Pilot with Phoenix Marketcity"
     monkeypatch.setenv("DEMO_NOTICE", "   ")
     assert cfg()["notice"] == ""
+
+
+def test_indian_plate_formats():
+    from yahalagao import plates
+    good = {"ka01ab1234": "KA 01 AB 1234", "KA-01-AB-1234": "KA 01 AB 1234", "DL1CAB9999": "DL 01 CAB 9999",
+            "MH 12 A 0001": "MH 12 A 0001", "22BH1234AA": "22 BH 1234 AA", "23 bh 0001 z": "23 BH 0001 Z",
+            "TS09EA1234": "TS 09 EA 1234"}
+    for raw, shown in good.items():
+        assert plates.parse(raw)[1] == shown, raw
+    for raw in ["", "xy", "KA01AB123", "KA01AB12345", "ZZ01AB1234", "KA00AB1234", "KA01AB0000", "KA01 1234",
+                "KA011AB1234", "22BH1234IA", "22BH1234OO", "22BH0000AA", "22BH1234ABC", "BH22AA1234", "1234567890"]:
+        assert plates.parse(raw) is None, raw
+
+
+def test_bad_plate_is_refused_when_paying_and_saving(client):
+    h, _ = login(client, "9000000931")
+    start = datetime.fromtimestamp(time.time() + 7200, timezone.utc).isoformat()
+    z = client.get("/api/malls/phoenix-marketcity/zones", query_string={"start": start, "hours": 1, "vehicle": "car"}).get_json()["zones"]
+    slot = next(s["id"] for zz in z for s in zz["slots"] if s["state"] == "free")
+    b = client.post("/api/holds", json={"slot_id": slot, "vehicle": "car", "start": start, "hours": 1}, headers=h).get_json()
+    r = client.post(f"/api/bookings/{b['id']}/pay", json={"vehicle_no": "ABCD1234"}, headers=h)
+    assert r.status_code == 400 and r.get_json()["error"] == "bad_plate"
+    assert client.post("/api/me/vehicles", json={"plate": "ZZ99ZZ9999", "vehicle_type": "car"}, headers=h).status_code == 400
+    ok = client.post(f"/api/bookings/{b['id']}/pay", json={"vehicle_no": "22 bh 1234 aa"}, headers=h).get_json()
+    assert ok["status"] == "paid" and ok["vehicle_no"] == "22 BH 1234 AA"

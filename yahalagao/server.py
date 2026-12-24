@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from functools import wraps
 import segno
 from flask import Flask, Response, g, jsonify, request, send_from_directory
-from . import db, features, service
+from . import db, features, plates, service
 from .adapters import ADAPTERS, start_simulator
 from .catalogue import METROS
 
@@ -290,9 +290,10 @@ def create_app(db_path=None, simulate=True):
     @app.post("/api/bookings/<int:bid>/pay")
     @auth
     def pay(bid):
-        vno = re.sub(r"[^A-Z0-9 ]", "", str((request.json or {}).get("vehicle_no", "")).upper()).strip()
-        if len(vno.replace(" ", "")) < 4:
-            return fail("Enter your vehicle number.")
+        ok = plates.parse((request.json or {}).get("vehicle_no", ""))
+        if not ok:
+            return fail(plates.MESSAGE, 400, "bad_plate")
+        vno = ok[1]
         service.pay(g.db, bid, g.user["id"], vno)
         out = booking_json(bid)
         out["vehicle_saved"] = False

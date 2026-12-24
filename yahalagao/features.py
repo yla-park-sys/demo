@@ -1,6 +1,7 @@
 """Profile checks, saved vehicles, waitlist alerts, in-app notifications and busy-time hints."""
 import math, re, time
 from datetime import datetime, timedelta, timezone
+from . import plates
 from .service import BookingError, MULT, mall_availability
 
 IST = timezone(timedelta(hours=5, minutes=30))   # the malls are in Bengaluru
@@ -120,11 +121,10 @@ def plate_key(raw):
 
 
 def clean_plate(raw):
-    key = plate_key(raw)
-    if not 4 <= len(key) <= 12:
-        raise BookingError("bad_plate", "Enter a valid vehicle number (4 to 12 letters and digits).", 400)
-    shown = re.sub(r"\s+", " ", re.sub(r"[^A-Z0-9 ]", "", str(raw).upper())).strip()
-    return key, shown
+    ok = plates.parse(raw)
+    if not ok:
+        raise BookingError("bad_plate", plates.MESSAGE, 400)
+    return ok
 
 
 def add_vehicle(conn, user_id, plate, vehicle_type, label=None, model=None, colour=None):

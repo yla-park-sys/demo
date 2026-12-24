@@ -5,6 +5,15 @@ const inr = n => '₹' + Number(n).toLocaleString('en-IN');
 const pad = n => String(n).padStart(2, '0');
 const fmt = ts => new Date(ts * 1000).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 const ago = s => { s = Math.max(0, Math.round(s)); return s < 60 ? s + ' sec ago' : Math.floor(s / 60) + ' min ago'; };
+const STATES = 'AN AP AR AS BR CG CH DD DL DN GA GJ HP HR JH JK KA KL LA LD MH ML MN MP MZ NL OD OR PB PY RJ SK TN TR TS UK UP WB'.split(' ');
+const PLATE_STD = new RegExp('^(' + STATES.join('|') + ')(\\d{1,2})([A-Z]{1,3})(\\d{4})$'), PLATE_BH = /^(\d{2})BH(\d{4})([A-HJ-NP-Z]{1,2})$/;
+const PLATE_MSG = 'Enter a valid vehicle number, like KA 01 AB 1234 or 22 BH 1234 AA.';
+/* same rule as the server (yahalagao/plates.py): standard RTO series or Bharat (BH) series */
+function plateOk(raw) {
+  const k = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let m = PLATE_STD.exec(k); if (m) return +m[2] > 0 && +m[4] > 0;
+  m = PLATE_BH.exec(k); return !!m && +m[2] > 0;
+}
 const plateKey = p => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const initial = n => (Array.from(String(n || '').trim())[0] || '?').toUpperCase();
 const firstName = n => String(n || '').trim().split(' ')[0];
@@ -99,7 +108,7 @@ const MORE = {
     <label>${p.dl_masked ? 'Replace licence number' : 'Licence number'}<input id="pdl" maxlength="24" placeholder="${p.dl_masked ? 'Leave blank to keep the saved one' : 'e.g. KA01 20110012345'}" autocapitalize="characters" autocomplete="off"></label>
     <label>Expiry date<input id="pex" type="date" value="${esc(p.dl_expiry)}"></label></div></details>`,
   veh: () => `<details class="more"><summary><span class="ic">🚗</span><span>Your vehicle <em>optional</em></span></summary><div class="more-body">
-    <div class="two"><label>Registration number<input id="pvp" maxlength="14" placeholder="KA 01 AB 1234" autocapitalize="characters" autocomplete="off"></label>
+    <div class="two"><label>Registration number<input id="pvp" maxlength="16" placeholder="KA 01 AB 1234 or 22 BH 1234 AA" autocapitalize="characters" autocomplete="off"></label>
     <label>Type<select id="pvt"><option value="car">Car</option><option value="bike">Bike</option><option value="ev">EV</option></select></label></div>
     <div class="two"><label>Make and model<input id="pvm" maxlength="40" placeholder="e.g. Maruti Swift"></label><label>Colour<input id="pvc" maxlength="20" placeholder="e.g. White"></label></div></div></details>`,
   addr: p => { const a = p.address || {}; return `<details class="more" ${a.line ? 'open' : ''}><summary><span class="ic">🏠</span><span>Home address <em>optional</em></span></summary><div class="more-body">
@@ -143,7 +152,7 @@ async function openAccount() {
       ${S.vehicles.length ? `<ul class="vlist">${S.vehicles.map(v => `<li><div><b>${esc(v.plate)}</b><span class="muted small"> · ${[VNAME[v.vehicle_type], v.model, v.colour, v.label].filter(Boolean).map(esc).join(' · ')}</span></div>
         <button class="link danger" data-del="${v.id}" aria-label="Remove ${esc(v.plate)}">Remove</button></li>`).join('')}</ul>`
         : '<p class="muted small">No saved vehicles yet. Add one below, or tick "Save this vehicle" when you book.</p>'}
-      <div class="addveh"><input id="vp" placeholder="KA 01 AB 1234" maxlength="14" autocapitalize="characters" aria-label="Vehicle number">
+      <div class="addveh"><input id="vp" placeholder="KA 01 AB 1234 or 22 BH 1234 AA" maxlength="16" autocapitalize="characters" aria-label="Vehicle number">
         <select id="vt" aria-label="Vehicle type"><option value="car">Car</option><option value="bike">Bike</option><option value="ev">EV</option></select>
         <input id="vm" placeholder="Make and model" maxlength="40" aria-label="Make and model"><input id="vc" placeholder="Colour" maxlength="20" aria-label="Colour"><button class="btn" id="va">Add vehicle</button></div>
       <h3>Parking alerts</h3>
@@ -253,8 +262,8 @@ function viewHome() {
   <div class="stat"><i class="pulse"></i><span id="stat">Loading malls…</span></div><svg viewBox="0 0 460 300" aria-hidden="true"><g fill="none" stroke="#5eead4" stroke-opacity=".35" stroke-width="3"><path d="M20 40h420M20 150h420M20 260h420"/><path d="M60 40v110M130 40v110M200 40v110M270 40v110M340 40v110M410 40v110M60 150v110M130 150v110M200 150v110M270 150v110M340 150v110M410 150v110"/></g><rect x="206" y="48" width="58" height="94" rx="14" fill="#5eead4"/><rect x="216" y="70" width="38" height="26" rx="6" fill="#0a2a2d"/><g fill="#ffffff1f"><rect x="66" y="158" width="58" height="94" rx="14"/><rect x="346" y="48" width="58" height="94" rx="14"/><rect x="276" y="158" width="58" height="94" rx="14"/></g><circle cx="235" cy="212" r="26" fill="#fff"/><text x="235" y="222" text-anchor="middle" font-size="30" font-weight="800" fill="#0f766e" font-family="sans-serif">P</text></svg></section>
   <form id="f" class="search">
     <div class="qrow">
-      <label>Mall or area<input name="q" value="${esc(s.q)}" placeholder="e.g. Saket" autocomplete="off"></label>
       <label>City<select name="city" id="city"><option value="">All cities</option>${s.city ? `<option value="${esc(s.city)}" selected>${esc(s.city)}</option>` : ''}</select></label>
+      <label>Mall or area<input name="q" value="${esc(s.q)}" placeholder="e.g. Saket" autocomplete="off"></label>
     </div>
     <div class="row"><label>Date<input type="date" name="date" value="${s.date}" required></label>
     <label>Arrival time<input type="time" name="time" value="${s.time}" required></label></div>
@@ -328,7 +337,7 @@ function viewHome() {
     const shown = S.loc && S.sel && S.sel.mode !== 'featured' ? [...ms].sort((a, b) => distKm(a) - distKm(b)) : ms;
     $('#list').innerHTML = shown.length ? shown.map(m => {
       const waiting = S.waitlist.some(w => w.slug === m.slug), d = distKm(m);
-      return `<article class="mall${S.sel && S.sel.mode === 'featured' ? ' featured' : ''}${m.feed_ok ? '' : ' unavail'}"><div class="mh"><div>${S.sel && S.sel.mode === 'featured' ? '<span class="kicker">★ Featured</span>' : ''}<h3>${esc(m.name)}</h3>
+      return `<article class="mall${S.sel && S.sel.mode === 'featured' ? ' featured' : ''}${m.feed_ok ? '' : ' unavail'}"><div class="mh"><div><h3>${esc(m.name)}</h3>
       <p class="muted">${esc(m.area)} · ${esc(m.city)}${d <= SHOW_KM ? ' · ≈ ' + d.toFixed(1) + ' km from you' : ''}</p></div>${m.feed_ok ? `<span class="badge ${m.status_key}"><i class="dot"></i>${m.status}</span>` : '<span class="badge off"><i class="dot"></i>Currently unavailable</span>'}</div>
       <div class="count"><b>${m.free}</b> of ${m.total} free</div>
       <div class="bar" role="img" aria-label="${Math.round((1 - m.pct) * 100)}% full"><i class="${m.status_key}" style="width:${Math.round((1 - m.pct) * 100)}%"></i></div>
@@ -453,7 +462,7 @@ async function viewBook(slug) {
       ${h ? `<div class="hold">Slot <b>${esc(h.zone_name)} · ${esc(h.slot_label)}</b> is held for you for <b id="cd">10:00</b></div>`
           : `<p class="muted">Tap a free slot to hold it for 10 minutes.</p>`}
       ${list.length ? `<div class="vchips" role="group" aria-label="Your saved vehicles">${list.map(v => `<button type="button" class="vchip ${plateKey(v.plate) === plateKey(st.vno) ? 'on' : ''}" data-plate="${esc(v.plate)}">${esc(v.plate)}${v.label || v.model ? `<small>${esc(v.label || v.model)}</small>` : ''}</button>`).join('')}</div>` : ''}
-      <label>Vehicle number<input id="vno" value="${esc(st.vno)}" placeholder="KA 01 AB 1234" maxlength="14" autocapitalize="characters" autocomplete="off"></label>
+      <label>Vehicle number<input id="vno" value="${esc(st.vno)}" placeholder="KA 01 AB 1234 or 22 BH 1234 AA" maxlength="16" autocapitalize="characters" autocomplete="off"></label>
       ${S.token ? `<label class="check" id="saveRow" ${saved ? 'hidden' : ''}><input type="checkbox" id="saveV" checked> Save this vehicle for next time</label>` : ''}
       <div class="bill"><div><span>First hour</span><b>${inr(q.first_hour)}</b></div>
       ${q.extra_hours ? `<div><span>${q.extra_hours} more hour${q.extra_hours > 1 ? 's' : ''} × ${inr(q.extra_rate)}</span><b>${inr(q.extra_hours * q.extra_rate)}</b></div>` : ''}
@@ -468,7 +477,7 @@ async function viewBook(slug) {
     };
     document.querySelectorAll('.vchip').forEach(c => c.onclick = () => { st.vno = c.dataset.plate; drawPay(); });
     $('#payBtn').onclick = async () => {
-      if (st.vno.replace(/\W/g, '').length < 4) { $('#vno').focus(); return toast('Enter your vehicle number'); }
+      if (!plateOk(st.vno)) { $('#vno').focus(); return toast(st.vno.trim() ? PLATE_MSG : 'Enter your vehicle number'); }
       const save = !!($('#saveV') && $('#saveV').checked && !$('#saveRow').hidden);
       try {
         const r = await api(`/bookings/${h.id}/pay`, { method: 'POST', body: { vehicle_no: st.vno, save_vehicle: save } });
