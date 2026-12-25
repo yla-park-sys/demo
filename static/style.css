@@ -230,3 +230,18 @@ details.more .ic{font-size:1.2rem}
 #morebar .more{width:100%}
 
 .rowlinks{display:flex;flex-wrap:wrap;gap:4px 18px;margin:-6px 0 6px}.rowlinks .link{padding:10px 0}
+
+/* map: a dot at the mall with its name above it */
+.mp{position:absolute;left:0;top:0;width:0;height:0;--lift:0px;--c:#0f9b8a}
+.mp.filling{--c:#c27803}.mp.full{--c:#d03b3b}.mp.off{--c:#8a969b}
+.mp .pdot{position:absolute;left:-9px;top:-9px;width:18px;height:18px;border-radius:50%;background:var(--c);border:3px solid #fff;box-shadow:0 2px 8px #16262b66;box-sizing:border-box}
+.mp .stem{position:absolute;left:-1px;width:2px;top:calc(-26px - var(--lift));height:calc(18px + var(--lift));background:var(--c);opacity:.85}
+.mp .lab{position:absolute;left:0;bottom:calc(26px + var(--lift));transform:translateX(-50%);display:flex;align-items:center;gap:6px;white-space:nowrap;
+  padding:5px 10px;border-radius:99px;background:#fff;border:2px solid var(--c);box-shadow:0 3px 10px #16262b40;font:700 .78rem var(--fb);color:var(--ink);cursor:pointer}
+.mp .lab i{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
+.mp .lab em{font-style:normal;font-weight:600;color:var(--mut)}
+.you{position:absolute;left:-10px;top:-10px;width:20px;height:20px}
+.you b{position:absolute;inset:3px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 2px 8px #16262b66;box-sizing:border-box;inset:0}
+.you i{position:absolute;inset:-8px;border-radius:50%;background:#2563eb33;animation:youpulse 2s ease-out infinite}
+@keyframes youpulse{0%{transform:scale(.5);opacity:1}100%{transform:scale(1.6);opacity:0}}
+@media (prefers-reduced-motion:reduce){.you i{animation:none}}

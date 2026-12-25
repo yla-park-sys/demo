@@ -179,3 +179,8 @@ one code per address per 30 s, 5 per address per hour, 20 requests per IP per ho
 the user sees a plain "couldn't send" message. An email address is one account, and the profile form cannot change it.
 Older databases are upgraded in place (the users table no longer requires a phone number). Brevo API keys expire after 1 year or 90 days unused: if codes stop
 arriving, check the key first.
+
+## Map view (v3.1)
+The List/Map switch only appears when one city is in view (a city picked, a city typed, or the city found from "Near me"). With "All cities" there is just the list.
+On the map every mall is a dot at its real position with its **name** on a label above it (dot colour = how full it is); labels that would overlap are lifted apart.
+After "Near me" a blue dot marks the visitor's live location and each label shows the straight-line distance (only under 100 km). Tap a label for free spots, distance and Book / Directions.

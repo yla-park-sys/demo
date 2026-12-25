@@ -284,7 +284,7 @@ function viewHome() {
   <p class="muted small" id="note" hidden></p>
   <div id="list"><div class="mall sk"></div><div class="mall sk"></div><div class="mall sk"></div></div>
   <div id="morebar"></div>
-  <div id="mapwrap" hidden><div id="map" role="application" aria-label="Map of malls"></div><p class="muted small">Map data © OpenStreetMap contributors. Pins show free spots.</p></div>`;
+  <div id="mapwrap" hidden><div id="map" role="application" aria-label="Map of malls"></div><p class="muted small">Map data © OpenStreetMap contributors. The colour of each dot shows how full the mall is. Tap a name for details.</p></div>`;
   const f = $('#f');
   /* read() returns true only when the form really changed. Reloading on every blur would redraw the buttons under a finger
      that is about to tap "Show more" and the tap would be lost. */
@@ -308,7 +308,7 @@ function viewHome() {
   async function load() {
     try {
       if (!S.dir) S.dir = await api('/directory');
-      const sel = S.sel = selection(limit); fillCities(); setEyebrow(); drawMore(sel); setStat(sel);
+      const sel = S.sel = selection(limit); applyView(false); fillCities(); setEyebrow(); drawMore(sel); setStat(sel);
       $('#title').textContent = sel.title; const nt = $('#note'); nt.textContent = sel.note || ''; nt.hidden = !sel.note;
       if (!sel.malls.length) { S.malls = []; list([]); return; }
       const q = new URLSearchParams({ slugs: sel.malls.map(m => m.slug).join(','), start: startISO(), hours: S.search.hours, vehicle: S.search.vehicle });
@@ -377,36 +377,74 @@ function viewHome() {
     if (map) return true;
     if (!window.L) { $('#map').innerHTML = '<p class="warn">The map could not load. Use the list view.</p>'; return false; }
     map = L.map('map', { scrollWheelZoom: false }).setView([12.9716, 77.641], 11);
+    map.on('zoomend moveend', spread);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
     return true;
   }
-  const popup = m => `<div class="pop"><b>${esc(m.name)}</b><div class="muted small">${m.free} of ${m.total} free · ${esc(m.status)}</div>
+  const popup = m => `<div class="pop"><b>${esc(m.name)}</b><div class="muted small">${m.feed_ok ? `${m.free} of ${m.total} free · ${esc(m.status)}` : 'Currently unavailable'}</div>
+    ${S.loc && distKm(m) <= SHOW_KM ? `<div class="muted small">≈ ${distKm(m).toFixed(1)} km from you (straight line)</div>` : ''}
     <div class="small">${esc(m.busy.text)}</div><div class="pop-actions"><a class="pbtn" href="#/book/${esc(m.slug)}">Book</a>
     <a class="pbtn ghost" href="${esc(m.directions_url)}" target="_blank" rel="noopener">Directions</a></div></div>`;
+  /* Each mall is a small coloured dot at its real spot with its NAME on a label above it (colour = how full). Labels that would
+     sit on top of each other are lifted apart (see spread), with a thin stem down to the dot. */
+  const pinHtml = m => {
+    const d = distKm(m), km = S.loc && d <= SHOW_KM ? ` <em>${d.toFixed(1)} km</em>` : '';
+    return `<div class="mp ${m.feed_ok ? m.status_key : 'off'}"><span class="lab"><i></i>${esc(m.name)}${km}</span><u class="stem"></u><b class="pdot"></b></div>`;
+  };
   function drawMap(ms) {
     if (!map) return;
     const keep = new Set();
     ms.forEach(m => {
       keep.add(m.slug);
-      const icon = L.divIcon({ className: 'pinwrap', html: `<div class="pin ${m.status_key}"><b>${m.free}</b></div>`, iconSize: [52, 60], iconAnchor: [26, 58], popupAnchor: [0, -54] });
+      const d = distKm(m), icon = L.divIcon({ className: 'pinwrap', html: pinHtml(m), iconSize: [0, 0], iconAnchor: [0, 0], popupAnchor: [0, -26] });
       let mk = markers[m.slug];
-      if (!mk) mk = markers[m.slug] = L.marker([m.lat, m.lng], { icon, title: `${m.name}: ${m.free} free`, keyboard: true }).addTo(map); else mk.setIcon(icon);
+      if (!mk) mk = markers[m.slug] = L.marker([m.lat, m.lng], { icon, title: m.name, keyboard: true }).addTo(map); else mk.setIcon(icon);
       mk.getPopup() ? mk.getPopup().setContent(popup(m)) : mk.bindPopup(popup(m));
     });
     Object.keys(markers).forEach(k => { if (!keep.has(k)) { map.removeLayer(markers[k]); delete markers[k]; } });
+    drawYou();
     const key = [...keep].sort().join(',');
     if (key !== mapKey && ms.length) { mapKey = key; fitMap(); }
+    spread();
+  }
+  function drawYou() {                      // the blue dot for the visitor's live location (only once they have shared it)
+    if (!map) return;
+    if (youMarker) { map.removeLayer(youMarker); youMarker = null; }
+    if (!S.loc) return;
+    youMarker = L.marker([S.loc.lat, S.loc.lng], { icon: L.divIcon({ className: 'pinwrap', html: '<div class="you"><i></i><b></b></div>', iconSize: [0, 0] }),
+      title: 'You are here', keyboard: false, zIndexOffset: 1000 }).addTo(map).bindTooltip('You are here', { direction: 'top', offset: [0, -10] });
+  }
+  function spread() {                       // lift overlapping name labels apart
+    if (!map) return;
+    const items = Object.values(markers).map(mk => {
+      const el = mk.getElement(); if (!el) return null;
+      const lab = el.querySelector('.lab'), mp = el.querySelector('.mp'); if (!lab || !mp) return null;
+      mp.style.setProperty('--lift', '0px');
+      const p = map.latLngToContainerPoint(mk.getLatLng());
+      return { mp, x: p.x, y: p.y, w: lab.offsetWidth + 6, h: lab.offsetHeight + 4 };
+    }).filter(Boolean).sort((a, b) => b.y - a.y);                 // southern ones first, so northern ones are lifted over them
+    const placed = [];
+    items.forEach(it => {
+      let lift = 0, tries = 0;
+      const rect = () => ({ l: it.x - it.w / 2, r: it.x + it.w / 2, t: it.y - 26 - lift - it.h, b: it.y - 26 - lift });
+      while (tries++ < 12 && placed.some(q => { const r = rect(); return r.l < q.r && r.r > q.l && r.t < q.b && r.b > q.t; })) lift += it.h;
+      it.mp.style.setProperty('--lift', lift + 'px'); placed.push(rect());
+    });
   }
   function fitMap() {
-    const pts = Object.values(markers).map(m => m.getLatLng()); if (S.loc && S.sel && S.sel.mode === 'near') pts.push([S.loc.lat, S.loc.lng]);
-    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [50, 50], maxZoom: 14 });
+    const pts = Object.values(markers).map(m => m.getLatLng());
+    if (S.loc && S.sel && S.sel.mode === 'near') pts.push([S.loc.lat, S.loc.lng]);
+    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [105, 70], maxZoom: 15 });
   }
-  function showView(v) {
-    S.view = v; sessionStorage.setItem('yl_view', v);
+  /* The map only makes sense for one city. With "All cities" (featured malls, or results from several cities) there is just the list. */
+  function applyView(draw) {
+    const can = !!(S.sel && S.sel.city), v = can ? S.view : 'list';
+    $('.seg').hidden = !can;
     document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
     $('#list').hidden = v === 'map'; $('#mapwrap').hidden = v !== 'map';
-    if (v === 'map' && initMap()) { map.invalidateSize(); drawMap(S.malls); }
+    if (v === 'map' && initMap()) { map.invalidateSize(); if (draw) drawMap(S.malls); }
   }
+  function showView(v) { S.view = v; sessionStorage.setItem('yl_view', v); applyView(true); }
   document.querySelectorAll('.seg button').forEach(b => b.onclick = () => showView(b.dataset.v));
   $('#near').onclick = () => {
     if (!navigator.geolocation) return toast("Your browser can't share its location.");
@@ -414,14 +452,9 @@ function viewHome() {
     navigator.geolocation.getCurrentPosition(p => {
       S.loc = { lat: p.coords.latitude, lng: p.coords.longitude };
       load(); toast(S.search.q.trim() ? 'Showing distances from your location' : 'Showing malls near you');
-      if (map) {
-        if (youMarker) map.removeLayer(youMarker);
-        youMarker = L.circleMarker([S.loc.lat, S.loc.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(map).bindTooltip('You are here');
-        fitMap();
-      }
+      if (map) { drawYou(); fitMap(); spread(); }
     }, () => toast('Could not get your location. Allow location access and try again.'), { timeout: 8000 });
   };
-  showView(S.view);
   load(); every(load, 5000);
 }
 function tickAgo() { document.querySelectorAll('.ago').forEach(el => el.textContent = ago(+el.dataset.age + (Date.now() - S.fetchedAt) / 1000)); }
