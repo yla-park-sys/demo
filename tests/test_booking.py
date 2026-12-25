@@ -131,13 +131,18 @@ def test_same_vehicle_cannot_hold_two_slots_at_overlapping_times(path):
     service.pay(c, d, 1, "JH10AB1234", now=now)
 
 
+def otp_login(cl, email):
+    assert cl.post("/api/auth/request-otp", json={"email": email}).status_code == 200
+    return cl.post("/api/auth/verify", json={"email": email, "otp": "123456"}).get_json()
+
+
 def test_api_rejects_same_slot_overlap_and_same_vehicle_overlap(path):
     from yahalagao.server import create_app
     from datetime import datetime, timezone
     app = create_app(path, simulate=False)
     cl = app.test_client()
     def login(phone):
-        h = {"Authorization": "Bearer " + cl.post("/api/auth/verify", json={"phone": phone, "otp": "123456"}).get_json()["token"]}
+        h = {"Authorization": "Bearer " + otp_login(cl, f"u{phone}@example.com")["token"]}
         assert cl.put("/api/me", json={"name": "Test User"}, headers=h).status_code == 200   # bookings need a name
         return h
     h1, h2 = login("9000000001"), login("9000000002")

@@ -53,7 +53,7 @@ $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') cl
 addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
 /* ---------- account / session ---------- */
-function setUser(u) { S.profile = u; S.user = { phone: u.phone, name: u.name || null, email: u.email || null }; localStorage.setItem('yl_user', JSON.stringify(S.user)); authBtn(); }
+function setUser(u) { S.profile = u; S.user = { name: u.name || null, email: u.email || null }; localStorage.setItem('yl_user', JSON.stringify(S.user)); authBtn(); }
 function authBtn() {
   const b = $('#authBtn'), name = S.user && S.user.name;
   $('#bell').hidden = !S.token;
@@ -76,22 +76,31 @@ async function loadWaits() { try { S.waitlist = (await api('/me/waitlist')).wait
 function afterAuth() { loadVehicles(); loadWaits(); startNotifs(); }
 
 function openLogin(then) {
-  const m = sheet(`<h2>Log in with your phone</h2>
-    <label>Mobile number<input id="ph" inputmode="numeric" maxlength="10" placeholder="10-digit number" autocomplete="tel-national"></label>
-    <div id="otpBox"></div><button class="btn" id="go">Send OTP</button><button class="btn ghost" id="x">Cancel</button>`);
-  let sent = false;
+  const m = sheet(`<h2>Log in with your email</h2>
+    <label>Email address<input id="em" type="email" inputmode="email" maxlength="120" placeholder="you@example.com" autocomplete="email" autocapitalize="none"></label>
+    <div id="otpBox"></div><button class="btn" id="go">Send code</button><button class="btn ghost" id="x">Cancel</button>`);
+  let sent = false, email = '';
   $('#x').onclick = closeModal;
-  $('#ph').focus();
+  $('#em').focus();
+  const ask = async resend => {
+    const r = await api('/auth/request-otp', { method: 'POST', body: { email } });
+    sent = true; $('#go').textContent = 'Verify and log in';
+    if (!resend) {
+      $('#em').value = email; $('#em').readOnly = true;
+      $('#otpBox').innerHTML = `<label>6-digit code<input id="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456"></label>
+        <p class="muted small">We sent a code to <b>${esc(email)}</b>. It is valid for 5 minutes. Check your spam folder if you don't see it.</p>
+        <div class="rowlinks"><button type="button" class="link" id="again">Send a new code</button><button type="button" class="link" id="chg">Change email</button></div>
+        ${r.demo_otp ? `<p class="muted small">Demo mode: no email is sent. Use code <b>${esc(r.demo_otp)}</b>.</p>` : ''}`;
+      $('#again').onclick = async () => { try { await ask(true); toast('New code sent'); } catch (e) { toast(e.message); } };
+      $('#chg').onclick = () => { sent = false; $('#em').readOnly = false; $('#otpBox').innerHTML = ''; $('#go').textContent = 'Send code'; $('#em').focus(); };
+      $('#otp').focus();
+    }
+  };
   $('#go').onclick = async () => {
-    const phone = $('#ph').value.trim();
     try {
-      if (!sent) {
-        const r = await api('/auth/request-otp', { method: 'POST', body: { phone } });
-        sent = true; $('#go').textContent = 'Verify and log in';
-        $('#otpBox').innerHTML = `<label>OTP<input id="otp" inputmode="numeric" maxlength="6" value="" autocomplete="one-time-code"></label><p class="muted small">Demo mode: no SMS is sent. Use OTP <b>${esc(r.demo_otp)}</b>.</p>`;
-        $('#otp').focus();
-      } else {
-        const r = await api('/auth/verify', { method: 'POST', body: { phone, otp: $('#otp').value.trim() } });
+      if (!sent) { email = $('#em').value.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Enter a valid email address'); await ask(false); }
+      else {
+        const r = await api('/auth/verify', { method: 'POST', body: { email, otp: $('#otp').value.trim() } });
         S.token = r.token; localStorage.setItem('yl_token', r.token); setUser(r); afterAuth();
         closeModal();
         if (!r.profile_complete) { openProfile({ first: true, then }); return; }   // new here: ask for their details first
@@ -118,10 +127,9 @@ const MORE = {
 };
 const profileFields = first => { const u = S.user || {}, p = S.profile || {};
   return `<label>Full name<input id="pn" value="${esc(u.name)}" maxlength="60" autocomplete="name" placeholder="e.g. Asha Rao"></label>
-  <label>Email (optional)<input id="pe" type="email" value="${esc(u.email)}" maxlength="120" autocomplete="email" placeholder="for booking receipts"></label>
   ${MORE.dl(p)}${first ? MORE.veh() : ''}${MORE.addr(p)}`; };
 function collectProfile(first) {
-  const b = { name: $('#pn').value, email: $('#pe').value, dl_expiry: $('#pex').value,
+  const b = { name: $('#pn').value, dl_expiry: $('#pex').value,
     address_line: $('#pal').value, address_city: $('#pac').value, address_pincode: $('#pap').value };
   const dl = $('#pdl').value.trim(); if (dl) b.dl_number = dl;                       // left blank = keep what is saved
   if (first && $('#pvp').value.trim()) b.vehicle = { plate: $('#pvp').value, vehicle_type: $('#pvt').value, model: $('#pvm').value, colour: $('#pvc').value };
@@ -132,7 +140,7 @@ async function saveProfile(first) { setUser(await api('/me', { method: 'PUT', bo
 function openProfile(o = {}) {
   const u = S.user || {};
   sheet(`<h2>Welcome to Yahalagao</h2><p class="muted small">Only your name is needed. Your driving licence, vehicle and home address are optional: add them now to speed up future bookings, or skip them.</p>
-    ${profileFields(true)}<p class="muted small">Mobile: +91 ${esc(u.phone)}</p>
+    ${profileFields(true)}<p class="muted small">Signed in as ${esc(u.email)}</p>
     <button class="btn" id="ps">Continue</button><button class="btn ghost" id="px">Not now</button>`);
   $('#pn').focus();
   $('#px').onclick = closeModal;
@@ -146,7 +154,7 @@ async function openAccount() {
   try { setUser(await api('/me')); } catch (e) { /* show what we have */ }
   const draw = () => {
     const u = S.user, sc = $('.sheet') ? $('.sheet').scrollTop : 0;
-    const m = sheet(`<div class="who"><span class="avatar lg">${esc(initial(u.name))}</span><div><h2>${esc(u.name)}</h2><p class="muted small">+91 ${esc(u.phone)}</p></div></div>
+    const m = sheet(`<div class="who"><span class="avatar lg">${esc(initial(u.name))}</span><div><h2>${esc(u.name)}</h2><p class="muted small">${esc(u.email)}</p></div></div>
       <h3>Your details</h3>${profileFields(false)}<button class="btn" id="ps">Save details</button>
       <h3>Saved vehicles</h3>
       ${S.vehicles.length ? `<ul class="vlist">${S.vehicles.map(v => `<li><div><b>${esc(v.plate)}</b><span class="muted small"> · ${[VNAME[v.vehicle_type], v.model, v.colour, v.label].filter(Boolean).map(esc).join(' · ')}</span></div>

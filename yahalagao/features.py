@@ -83,8 +83,6 @@ def save_profile(conn, user, j):
     """Save name/email and the optional extras. A key that is left out stays as it was; an empty value clears it.
     Everything is checked before anything is written, so a bad field never half-saves."""
     sets = {"name": clean_name(j.get("name"))}
-    if "email" in j:
-        sets["email"] = clean_email(j["email"])
     if "dl_number" in j:
         sets["dl_number"] = clean_dl(j["dl_number"])
     if "dl_expiry" in j:

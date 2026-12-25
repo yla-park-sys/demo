@@ -14,3 +14,11 @@ services:
         value: "0"
       - key: DEMO_NOTICE    # the small line at the bottom of every page; empty = hide it (e.g. once real mall feeds are connected)
         value: Preview with simulated parking data
+      - key: OTP_MODE       # email = real emailed login codes (never the fixed demo code)
+        value: email
+      - key: BREVO_API_KEY  # secret: paste it in the Render dashboard, never in this file
+        sync: false
+      - key: OTP_FROM_EMAIL
+        value: no-reply@yahalagao.com
+      - key: OTP_REPLY_TO
+        value: support@yahalagao.com

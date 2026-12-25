@@ -3,12 +3,11 @@ from datetime import datetime, timezone
 from functools import wraps
 import segno
 from flask import Flask, Response, g, jsonify, request, send_from_directory
-from . import db, features, plates, service
+from . import db, features, otp, plates, service
 from .adapters import ADAPTERS, start_simulator
 from .catalogue import METROS
 
 STATIC = os.path.join(db.ROOT, "static")
-DEMO_OTP = "123456"
 
 
 def create_app(db_path=None, simulate=True):
@@ -118,24 +117,27 @@ def create_app(db_path=None, simulate=True):
         return jsonify(ok=True, time=time.time())
 
     # ---------- auth ----------
+    def client_ip():   # behind Render's proxy the LAST entry is the one the proxy added, so it can't be faked by the visitor
+        return (request.headers.get("X-Forwarded-For", "").split(",")[-1].strip() or request.remote_addr or "?")
+
     @app.post("/api/auth/request-otp")
     def request_otp():
-        phone = re.sub(r"\D", "", (request.json or {}).get("phone", ""))[-10:]
-        if len(phone) != 10:
-            return fail("Enter a 10-digit mobile number.")
-        # DEMO: no SMS is sent. Plug an SMS provider in here (e.g. MSG91/Twilio) and drop demo_otp.
-        return jsonify(sent=True, demo_otp=DEMO_OTP)
+        r = otp.request_code(g.db, (request.json or {}).get("email"), client_ip())
+        return jsonify(**{k: v for k, v in r.items() if v is not None})
 
     @app.post("/api/auth/verify")
     def verify():
         j = request.json or {}
-        phone = re.sub(r"\D", "", j.get("phone", ""))[-10:]
-        if len(phone) != 10 or j.get("otp") != DEMO_OTP:
-            return fail("That OTP is not right. Demo OTP is 123456.", 401, "bad_otp")
+        email = otp.verify_code(g.db, j.get("email"), j.get("otp"))
         token = secrets.token_urlsafe(24)
-        g.db.execute("INSERT INTO users(phone,token,created_at) VALUES(?,?,?) ON CONFLICT(phone) DO UPDATE SET token=excluded.token",
-                     (phone, token, time.time()))
-        u = g.db.execute("SELECT * FROM users WHERE phone=?", (phone,)).fetchone()
+        g.db.execute("BEGIN IMMEDIATE")
+        u = g.db.execute("SELECT id FROM users WHERE lower(email)=?", (email,)).fetchone()
+        if u:
+            g.db.execute("UPDATE users SET token=? WHERE id=?", (token, u["id"]))
+        else:
+            g.db.execute("INSERT INTO users(email,token,created_at) VALUES(?,?,?)", (email, token, time.time()))
+        g.db.execute("COMMIT")
+        u = g.db.execute("SELECT * FROM users WHERE lower(email)=?", (email,)).fetchone()
         return jsonify(token=token, **features.profile_json(u))
 
     @app.get("/api/me")

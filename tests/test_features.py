@@ -12,8 +12,13 @@ def client(tmp_path):
     return app.test_client()
 
 
+def otp_login(cl, email):
+    assert cl.post("/api/auth/request-otp", json={"email": email}).status_code == 200
+    return cl.post("/api/auth/verify", json={"email": email, "otp": "123456"}).get_json()
+
+
 def login(cl, phone="9000000001", name="Asha Rao", email=None):
-    r = cl.post("/api/auth/verify", json={"phone": phone, "otp": "123456"}).get_json()
+    r = otp_login(cl, f"u{phone}@example.com")
     h = {"Authorization": "Bearer " + r["token"]}
     if name:
         cl.put("/api/me", json={"name": name, "email": email}, headers=h)
@@ -31,14 +36,14 @@ def test_new_user_has_no_name_and_cannot_book_until_profile_is_filled(client):
     bad = client.post("/api/holds", json=body, headers=h)
     assert bad.status_code == 403 and bad.get_json()["error"] == "profile_incomplete"
     ok = client.put("/api/me", json={"name": "  Asha   Rao ", "email": "Asha@Example.com"}, headers=h)
-    assert ok.status_code == 200 and ok.get_json()["name"] == "Asha Rao" and ok.get_json()["email"] == "asha@example.com"
+    assert ok.status_code == 200 and ok.get_json()["name"] == "Asha Rao"
+    assert ok.get_json()["email"] == "u9000000001@example.com"            # the login email is the account email; the profile form can't change it
     assert client.post("/api/holds", json=body, headers=h).status_code == 201
-    again = client.post("/api/auth/verify", json={"phone": "9000000001", "otp": "123456"}).get_json()
+    again = otp_login(client, "u9000000001@example.com")
     assert again["name"] == "Asha Rao" and again["profile_complete"]          # name is remembered on the next login
 
 
-@pytest.mark.parametrize("name,email,code", [("", None, "bad_name"), ("A", None, "bad_name"), ("1234", None, "bad_name"),
-                                              ("Asha", "not-an-email", "bad_email")])
+@pytest.mark.parametrize("name,email,code", [("", None, "bad_name"), ("A", None, "bad_name"), ("1234", None, "bad_name")])
 def test_profile_validation(client, name, email, code):
     h, _ = login(client, name=None)
     r = client.put("/api/me", json={"name": name, "email": email}, headers=h)
@@ -212,7 +217,7 @@ def test_the_full_licence_number_is_never_sent_back(client):
     h, r = login(client, name=None)
     client.put("/api/me", json=FULL, headers=h)
     mine = client.get("/api/me", headers=h).get_json()
-    again = client.post("/api/auth/verify", json={"phone": "9000000001", "otp": "123456"}).get_json()   # logging in again issues a new token
+    again = otp_login(client, "u9000000001@example.com")   # logging in again issues a new token
     for body in (mine, again):
         assert "KA0120110012345" not in str(body) and "dl_number" not in body and body["dl_masked"].endswith("2345")
 
@@ -228,7 +233,7 @@ def test_leaving_a_field_out_keeps_it_and_empty_clears_it(client):
     h, _ = login(client, name=None)
     client.put("/api/me", json=FULL, headers=h)
     kept = client.put("/api/me", json={"name": "Asha R"}, headers=h).get_json()          # nothing else sent
-    assert kept["email"] == "asha@example.com" and kept["dl_masked"].endswith("2345") and kept["address"]["city"] == "Bengaluru"
+    assert kept["email"] == "u9000000001@example.com" and kept["dl_masked"].endswith("2345") and kept["address"]["city"] == "Bengaluru"
     cleared = client.put("/api/me", json={"name": "Asha R", "dl_number": "", "address_line": "", "address_city": "", "address_pincode": ""}, headers=h).get_json()
     assert cleared["dl_masked"] is None and cleared["dl_expiry"] is None and cleared["address"]["line"] is None   # expiry goes with the licence
 

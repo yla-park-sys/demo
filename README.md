@@ -162,3 +162,20 @@ standard RTO series (`KA 01 AB 1234`, state code + 1-2 digit RTO + 1-3 letters +
 The rule lives in `yahalagao/plates.py` (server) and is mirrored in `static/app.js` (instant message). It checks the
 *shape* only; confirming a number is really registered would need the government Vahan service. Army, diplomatic and
 temporary-registration plates are not accepted yet.
+
+## Email login codes (v3.0)
+Sign-in is by **email + 6-digit code** (the phone number is no longer asked). The code is sent through Brevo's transactional email API.
+
+| Setting (env) | Meaning |
+|---|---|
+| `BREVO_API_KEY` | Brevo API key (Restricted, "Transactional email: All"). Secret: set it in Render, never in code. |
+| `OTP_MODE` | `email` = real emails. `demo` = no email, code is always `123456` (local work and tests only). If unset: `email` when a key exists, otherwise `demo`. Set `email` on the public site so it can never fall back to the demo code. |
+| `OTP_FROM_EMAIL` | Sender, default `no-reply@yahalagao.com` (the domain must be authenticated in Brevo). |
+| `OTP_REPLY_TO` | Where replies go, default `support@yahalagao.com`. |
+| `OTP_SECRET` | Optional. Key used to hash codes. If unset, one is generated and kept in the database. |
+
+Safety rules (see `yahalagao/otp.py`): codes expire after 5 minutes; only an HMAC hash of the code is stored; 5 wrong tries throw the code away;
+one code per address per 30 s, 5 per address per hour, 20 requests per IP per hour; a new code replaces the old one; if Brevo fails, nothing is stored and
+the user sees a plain "couldn't send" message. An email address is one account, and the profile form cannot change it.
+Older databases are upgraded in place (the users table no longer requires a phone number). Brevo API keys expire after 1 year or 90 days unused: if codes stop
+arriving, check the key first.

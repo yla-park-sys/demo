@@ -4,8 +4,11 @@ from .adapters import ADAPTERS
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, phone TEXT UNIQUE NOT NULL, token TEXT, created_at REAL,
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, phone TEXT UNIQUE, token TEXT, created_at REAL,
   name TEXT, email TEXT, dl_number TEXT, dl_expiry TEXT, addr_line TEXT, addr_city TEXT, addr_pincode TEXT);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS otps(email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
+  last_sent REAL NOT NULL, window_start REAL NOT NULL, sends INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS malls(id INTEGER PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL, area TEXT,
   distance_km REAL, first_hour_rate INTEGER, extra_hour_rate INTEGER, lat REAL, lng REAL, city TEXT);
 CREATE TABLE IF NOT EXISTS parking_lots(id INTEGER PRIMARY KEY, mall_id INTEGER NOT NULL REFERENCES malls(id), name TEXT);
@@ -70,6 +73,21 @@ def _migrate(c):
                              ("vehicles", "model", "TEXT"), ("vehicles", "colour", "TEXT")):
         if col not in _cols(c, table):
             c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+    # Sign-in is by email now, so a user may have no phone number. Old databases had phone NOT NULL: rebuild the table once.
+    if any(r["name"] == "phone" and r["notnull"] for r in c.execute("PRAGMA table_info(users)")):
+        cols = ", ".join(sorted(_cols(c, "users") - {"id"}))
+        c.execute("PRAGMA foreign_keys=OFF")
+        c.execute("BEGIN")
+        c.execute("""CREATE TABLE users_new(id INTEGER PRIMARY KEY, phone TEXT UNIQUE, token TEXT, created_at REAL, name TEXT, email TEXT,
+                     dl_number TEXT, dl_expiry TEXT, addr_line TEXT, addr_city TEXT, addr_pincode TEXT)""")
+        c.execute(f"INSERT INTO users_new(id, {cols}) SELECT id, {cols} FROM users")
+        c.execute("DROP TABLE users")
+        c.execute("ALTER TABLE users_new RENAME TO users")
+        c.execute("COMMIT")
+        c.execute("PRAGMA foreign_keys=ON")
+    # An email address can belong to one account only (older databases allowed free-text emails: keep the first owner).
+    c.execute("UPDATE users SET email=NULL WHERE email IS NOT NULL AND id NOT IN (SELECT MIN(id) FROM users WHERE email IS NOT NULL GROUP BY lower(email))")
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(lower(email)) WHERE email IS NOT NULL")
     # The first versions used made-up malls. Turn those rows into the real ones in place, so bookings, waitlists and alerts keep working.
     for old, a in RENAMED.items():
         if c.execute("SELECT 1 FROM malls WHERE slug=?", (old,)).fetchone() and not c.execute("SELECT 1 FROM malls WHERE slug=?", (a.slug,)).fetchone():

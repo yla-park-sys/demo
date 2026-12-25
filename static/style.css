@@ -228,3 +228,5 @@ details.more .ic{font-size:1.2rem}
 .kicker{display:inline-block;margin:0 0 6px;padding:3px 10px;border-radius:99px;background:var(--teal);color:#fff;font:700 .72rem var(--fb);letter-spacing:.06em;text-transform:uppercase}
 #morebar{display:grid;margin-top:14px}
 #morebar .more{width:100%}
+
+.rowlinks{display:flex;flex-wrap:wrap;gap:4px 18px;margin:-6px 0 6px}.rowlinks .link{padding:10px 0}
