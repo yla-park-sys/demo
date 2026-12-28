@@ -245,3 +245,5 @@ details.more .ic{font-size:1.2rem}
 .you i{position:absolute;inset:-8px;border-radius:50%;background:#2563eb33;animation:youpulse 2s ease-out infinite}
 @keyframes youpulse{0%{transform:scale(.5);opacity:1}100%{transform:scale(1.6);opacity:0}}
 @media (prefers-reduced-motion:reduce){.you i{animation:none}}
+
+.toolbar .seg{margin-left:auto}

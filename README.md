@@ -184,3 +184,8 @@ arriving, check the key first.
 The List/Map switch only appears when one city is in view (a city picked, a city typed, or the city found from "Near me"). With "All cities" there is just the list.
 On the map every mall is a dot at its real position with its **name** on a label above it (dot colour = how full it is); labels that would overlap are lifted apart.
 After "Near me" a blue dot marks the visitor's live location and each label shows the straight-line distance (only under 100 km). Tap a label for free spots, distance and Book / Directions.
+
+## Location (v3.2)
+There is no "Near me" button any more. When the home page opens the browser's own Allow / Block popup asks for the visitor's location, once per visit.
+Allowed: the nearest city's malls are shown and every card/label shows its distance. Blocked or unsupported: the featured malls and the City / search boxes work as before,
+and a short note explains how to switch location on. Location is only used in the browser to sort and measure; it is never sent to the server or stored.

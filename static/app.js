@@ -43,7 +43,7 @@ async function api(path, o = {}) {
   }
   return j;
 }
-let toastT;
+let toastT, geoAsked = false;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3800); }
 
 /* ---------- modal helpers ---------- */
@@ -279,7 +279,7 @@ function viewHome() {
     <div class="field"><span>Vehicle</span><div class="chips">${[['car', 'Car'], ['bike', 'Bike'], ['ev', 'EV']].map(([v, l]) => `<label class="chip"><input type="radio" name="vehicle" value="${v}" ${s.vehicle === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div></div>
     <button class="btn" type="submit">Search parking</button></form>
   <div class="sec"><h2 id="title">Featured malls</h2><span class="live"><i class="pulse sm"></i>Live · refreshes every 5 sec</span></div>
-  <div class="toolbar"><button type="button" class="pill sm" id="near">📍 Near me</button>
+  <div class="toolbar">
     <div class="seg" role="group" aria-label="View"><button type="button" data-v="list">List</button><button type="button" data-v="map">Map</button></div></div>
   <p class="muted small" id="note" hidden></p>
   <div id="list"><div class="mall sk"></div><div class="mall sk"></div><div class="mall sk"></div></div>
@@ -439,22 +439,34 @@ function viewHome() {
   /* The map only makes sense for one city. With "All cities" (featured malls, or results from several cities) there is just the list. */
   function applyView(draw) {
     const can = !!(S.sel && S.sel.city), v = can ? S.view : 'list';
-    $('.seg').hidden = !can;
+    $('.seg').hidden = !can; $('.toolbar').hidden = !can;
     document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
     $('#list').hidden = v === 'map'; $('#mapwrap').hidden = v !== 'map';
     if (v === 'map' && initMap()) { map.invalidateSize(); if (draw) drawMap(S.malls); }
   }
   function showView(v) { S.view = v; sessionStorage.setItem('yl_view', v); applyView(true); }
   document.querySelectorAll('.seg button').forEach(b => b.onclick = () => showView(b.dataset.v));
-  $('#near').onclick = () => {
-    if (!navigator.geolocation) return toast("Your browser can't share its location.");
-    toast('Finding your location…');
-    navigator.geolocation.getCurrentPosition(p => {
+  /* No "Near me" button: as soon as the page opens we ask for the visitor's location (the browser shows its own Allow / Block popup).
+     Asked once per visit. If they block it, or the browser can't share it, they simply see the featured malls and the City / search boxes. */
+  function askLocation() {
+    if (S.loc || geoAsked) return;
+    geoAsked = true;
+    if (!navigator.geolocation) return;
+    const blocked = () => {
+      try { if (sessionStorage.getItem('yl_geo_note')) return; sessionStorage.setItem('yl_geo_note', '1'); } catch (e) {}
+      toast("Location is off, so we're showing featured malls. Allow it in your browser's site settings to see malls near you.");
+    };
+    const go = () => navigator.geolocation.getCurrentPosition(p => {
       S.loc = { lat: p.coords.latitude, lng: p.coords.longitude };
+      if (!$('#list')) return;                                        // they have already moved to another page
       load(); toast(S.search.q.trim() ? 'Showing distances from your location' : 'Showing malls near you');
       if (map) { drawYou(); fitMap(); spread(); }
-    }, () => toast('Could not get your location. Allow location access and try again.'), { timeout: 8000 });
-  };
+    }, err => { if (err && err.code === 1) blocked(); }, { timeout: 15000, maximumAge: 300000 });
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then(st => st.state === 'denied' ? blocked() : go(), go);
+    } else go();
+  }
+  askLocation();
   load(); every(load, 5000);
 }
 function tickAgo() { document.querySelectorAll('.ago').forEach(el => el.textContent = ago(+el.dataset.age + (Date.now() - S.fetchedAt) / 1000)); }
