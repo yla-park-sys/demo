@@ -189,3 +189,13 @@ After "Near me" a blue dot marks the visitor's live location and each label show
 There is no "Near me" button any more. When the home page opens the browser's own Allow / Block popup asks for the visitor's location, once per visit.
 Allowed: the nearest city's malls are shown and every card/label shows its distance. Blocked or unsupported: the featured malls and the City / search boxes work as before,
 and a short note explains how to switch location on. Location is only used in the browser to sort and measure; it is never sent to the server or stored.
+
+## Booking confirmation email (v3.3)
+When a booking is paid, the account's email address gets a confirmation (booking ID, mall, level and slot, vehicle, times in IST, duration, amount, a button to open the
+booking and its QR code, and a directions link). Sent through Brevo from `no-reply@yahalagao.com`, replies go to `support@yahalagao.com` (`OTP_FROM_EMAIL`, `OTP_REPLY_TO`).
+* Sent once per booking (paying again does nothing), in the background: a slow or failed email never delays or undoes a booking (failures are only logged).
+* Only when email is really set up (`BREVO_API_KEY` set and `OTP_MODE` not `demo`), so local runs and tests send nothing.
+* While payments are still the fake ones the email says "This is a preview booking, so no real payment was taken". That line disappears by itself once real payment
+  references (not starting with `FAKE-`) are stored, i.e. after Razorpay is plugged in.
+* `PUBLIC_URL` (default `https://yahalagao.com`) is the address used in the "Open booking" link.
+* Code: `yahalagao/mailer.py` (sending), `yahalagao/notify.py` (the message).

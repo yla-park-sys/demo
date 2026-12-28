@@ -1,6 +1,6 @@
 import json, time
 import pytest
-from yahalagao import db, otp
+from yahalagao import db, mailer, otp
 from yahalagao.server import create_app
 
 
@@ -120,7 +120,7 @@ def test_brevo_request_is_built_correctly(monkeypatch):
         seen.update(url=req.full_url, headers={k.lower(): v for k, v in req.header_items()}, body=json.loads(req.data), timeout=timeout)
         return Resp()
     monkeypatch.setenv("BREVO_API_KEY", "k-123")
-    monkeypatch.setattr(otp.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(mailer.urllib.request, "urlopen", fake)
     otp.send_email("asha@example.com", "482913")
     b = seen["body"]
     assert seen["url"] == "https://api.brevo.com/v3/smtp/email" and seen["headers"]["api-key"] == "k-123"
@@ -131,8 +131,8 @@ def test_brevo_request_is_built_correctly(monkeypatch):
 
 def test_brevo_http_error_is_a_clean_502(monkeypatch):
     def boom(req, timeout):
-        raise otp.urllib.error.HTTPError(req.full_url, 401, "bad key", {}, __import__("io").BytesIO(b"{}"))
-    monkeypatch.setenv("BREVO_API_KEY", "k"); monkeypatch.setattr(otp.urllib.request, "urlopen", boom)
+        raise mailer.urllib.error.HTTPError(req.full_url, 401, "bad key", {}, __import__("io").BytesIO(b"{}"))
+    monkeypatch.setenv("BREVO_API_KEY", "k"); monkeypatch.setattr(mailer.urllib.request, "urlopen", boom)
     with pytest.raises(Exception) as e:
         otp.send_email("a@b.co", "123456")
     assert getattr(e.value, "status", None) == 502
@@ -157,3 +157,81 @@ def test_old_database_with_phone_not_null_is_upgraded(tmp_path):
     assert [r["name"] for r in c.execute("SELECT name FROM users ORDER BY id")] == ["A", "B", "C"]
     assert c.execute("SELECT email FROM users WHERE name='B'").fetchone()[0] is None      # a repeated email keeps its first owner only
     c.execute("INSERT INTO users(email) VALUES('new@x.com')")                              # no phone needed any more
+
+
+# ---------- booking confirmation email ----------
+def _paid_booking(c, email, vno="KA 01 AB 1234"):
+    from datetime import datetime, timezone
+    c.post("/api/auth/request-otp", json={"email": email})
+    h = {"Authorization": "Bearer " + c.post("/api/auth/verify", json={"email": email, "otp": "123456"}).get_json()["token"]}
+    assert c.put("/api/me", json={"name": "Asha Rao"}, headers=h).status_code == 200
+    start = datetime.fromtimestamp(time.time() + 7200, timezone.utc).isoformat()
+    z = c.get("/api/malls/phoenix-marketcity/zones", query_string={"start": start, "hours": 2, "vehicle": "car"}).get_json()["zones"]
+    slot = next(s["id"] for zz in z for s in zz["slots"] if s["state"] == "free")
+    b = c.post("/api/holds", json={"slot_id": slot, "vehicle": "car", "start": start, "hours": 2}, headers=h).get_json()
+    return h, b["id"], lambda: c.post(f"/api/bookings/{b['id']}/pay", json={"vehicle_no": vno}, headers=h)
+
+
+@pytest.fixture
+def mail(monkeypatch, tmp_path):
+    """Login codes stay in demo mode (123456); notify.should_send is switched on/off by each test. 'sent' collects the emails."""
+    from yahalagao import notify
+    monkeypatch.setattr(mailer, "ASYNC", False)
+    sent = []
+    monkeypatch.setattr(mailer, "deliver", lambda to, subject, html, text: sent.append((to, subject, html, text)))
+    app = create_app(str(tmp_path / "m.db"), simulate=False)
+    return app.test_client(), sent, lambda on: monkeypatch.setattr(notify, "should_send", lambda: on)
+
+
+def test_confirmation_email_is_sent_once_with_the_booking_details(mail):
+    c, sent, switch = mail
+    switch(True)
+    h, bid, pay = _paid_booking(c, "asha@example.com")
+    assert pay().status_code == 200
+    assert len(sent) == 1
+    to, subject, html, text = sent[0]
+    code = c.get(f"/api/bookings/{bid}", headers=h).get_json()["code"]
+    assert to == "asha@example.com" and "Phoenix Marketcity" in subject
+    for part in (code, "KA 01 AB 1234", "Phoenix Marketcity", "2 hours", "/#/confirm/%d" % bid, "google.com/maps/dir"):
+        assert part in text, part
+        assert part in html, part
+    assert "Hi Asha Rao," in text and "no real payment was taken" in text      # the payment is still the fake one
+    assert pay().status_code == 200 and len(sent) == 1                         # paying again does not email again
+
+
+def test_no_confirmation_email_when_switched_off_or_when_payment_is_refused(mail):
+    c, sent, switch = mail
+    switch(False)
+    h, bid, pay = _paid_booking(c, "asha@example.com")
+    assert pay().status_code == 200 and sent == []                             # demo mode / no Brevo key: nothing is sent
+    switch(True)
+    h2, bid2, bad = _paid_booking(c, "asha@example.com", vno="NOTAPLATE")
+    assert bad().status_code == 400 and sent == []                             # a refused payment sends nothing
+
+
+def test_a_failing_email_never_breaks_the_booking(mail, monkeypatch):
+    c, sent, switch = mail
+    switch(True)
+    def boom(*a):
+        raise RuntimeError("brevo is down")
+    monkeypatch.setattr(mailer, "deliver", boom)
+    h, bid, pay = _paid_booking(c, "asha@example.com")
+    r = pay()
+    assert r.status_code == 200 and r.get_json()["status"] == "paid"           # the booking stands even though the email failed
+
+
+def test_should_send_needs_a_key_and_email_mode(monkeypatch):
+    from yahalagao import notify
+    monkeypatch.delenv("BREVO_API_KEY", raising=False); monkeypatch.setenv("OTP_MODE", "email")
+    assert notify.should_send() is False
+    monkeypatch.setenv("BREVO_API_KEY", "k"); assert notify.should_send() is True
+    monkeypatch.setenv("OTP_MODE", "demo"); assert notify.should_send() is False
+
+
+def test_confirmation_email_escapes_names_and_shows_real_payment_wording():
+    from yahalagao import notify
+    b = dict(id=7, code="YL-ABC123", mall_name="<b>Mall</b>", mall_area="Saket", mall_lat=1.5, mall_lng=2.5, zone_name="L1", slot_label="A1",
+             vehicle_no="KA 01 AB 1234", start_ts=1798200000, end_ts=1798207200, amount=1234, payment_ref="pay_RAZOR123")
+    subject, html, text = notify.content(b, "<i>Asha</i>")
+    assert "<b>Mall</b>" not in html and "&lt;b&gt;Mall&lt;/b&gt;" in html and "&lt;i&gt;Asha&lt;/i&gt;" in html
+    assert "no real payment" not in text and "₹1,234" in text and "2 hours" in text

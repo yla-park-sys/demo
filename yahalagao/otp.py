@@ -9,7 +9,8 @@ Modes (env OTP_MODE = "email" or "demo"; if unset: "email" when BREVO_API_KEY is
   email : the real thing. Needs BREVO_API_KEY. Nothing about the code is ever sent back to the browser.
   demo  : no email is sent and the code is always 123456. For local work and the automated tests only.
 """
-import hashlib, hmac, json, os, re, secrets, threading, time, urllib.error, urllib.request
+import hashlib, hmac, os, re, secrets, threading, time
+from . import mailer
 from .service import BookingError
 
 CODE_TTL = 300
@@ -18,7 +19,6 @@ RESEND_GAP = 30
 MAX_SENDS_PER_HOUR = 5
 IP_MAX_PER_HOUR = 20
 DEMO_CODE = "123456"
-BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 
 _ip_hits = {}
 _lock = threading.Lock()
@@ -83,25 +83,9 @@ def email_body(code):
 
 
 def send_email(to, code):
-    """Send the code through Brevo's transactional email API. Raises BookingError if it can't be sent."""
-    key = os.environ.get("BREVO_API_KEY", "").strip()
-    if not key:
-        raise BookingError("email_not_configured", "Email login is not set up yet. Please try again later.", 503)
+    """Send the code through Brevo (see mailer.py). Raises BookingError if it can't be sent."""
     text, html = email_body(code)
-    payload = {"sender": {"name": "Yahalagao", "email": os.environ.get("OTP_FROM_EMAIL", "no-reply@yahalagao.com")},
-               "to": [{"email": to}], "replyTo": {"email": os.environ.get("OTP_REPLY_TO", "support@yahalagao.com")},
-               "subject": f"{code} is your Yahalagao login code", "htmlContent": html, "textContent": text}
-    req = urllib.request.Request(BREVO_URL, data=json.dumps(payload).encode(), method="POST",
-                                 headers={"api-key": key, "accept": "application/json", "content-type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            r.read()
-    except urllib.error.HTTPError as e:      # never log the key or the code
-        print("brevo error", e.code, e.read()[:300])
-        raise BookingError("email_failed", "We couldn't send the email right now. Please try again in a minute.", 502)
-    except Exception as e:
-        print("brevo error", type(e).__name__)
-        raise BookingError("email_failed", "We couldn't send the email right now. Please try again in a minute.", 502)
+    mailer.deliver(to, f"{code} is your Yahalagao login code", html, text)
 
 
 def request_code(conn, raw_email, ip="", now=None):

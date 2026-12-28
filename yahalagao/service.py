@@ -128,7 +128,7 @@ def pay(conn, booking_id, user_id, vehicle_no, now=None):
             raise BookingError("not_found", "Booking not found.", 404)
         if b["status"] == "paid":
             conn.execute("COMMIT")
-            return
+            return False                      # already paid earlier: nothing new happened
         if b["status"] != "held" or b["hold_expires_at"] <= now:
             conn.execute("UPDATE bookings SET status='expired' WHERE id=? AND status='held'", (booking_id,))
             conn.execute("COMMIT")
@@ -150,6 +150,7 @@ def pay(conn, booking_id, user_id, vehicle_no, now=None):
         ref = payments.charge(booking_id, b["amount"])
         conn.execute("UPDATE bookings SET status='paid', vehicle_no=?, payment_ref=? WHERE id=?", (vehicle_no, ref, booking_id))
         conn.execute("COMMIT")
+        return True                           # newly paid just now
     except BaseException:
         if conn.in_transaction:
             conn.execute("ROLLBACK")

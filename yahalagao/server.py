@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from functools import wraps
 import segno
 from flask import Flask, Response, g, jsonify, request, send_from_directory
-from . import db, features, otp, plates, service
+from . import db, features, mailer, notify, otp, plates, service
 from .adapters import ADAPTERS, start_simulator
 from .catalogue import METROS
 
@@ -296,8 +296,10 @@ def create_app(db_path=None, simulate=True):
         if not ok:
             return fail(plates.MESSAGE, 400, "bad_plate")
         vno = ok[1]
-        service.pay(g.db, bid, g.user["id"], vno)
+        newly_paid = service.pay(g.db, bid, g.user["id"], vno)
         out = booking_json(bid)
+        if newly_paid and g.user["email"] and notify.should_send():       # confirmation email: once, in the background, never blocks or breaks a booking
+            mailer.in_background(notify.send_confirmation, g.user["email"], dict(out), g.user["name"])
         out["vehicle_saved"] = False
         if (request.json or {}).get("save_vehicle"):
             try:
