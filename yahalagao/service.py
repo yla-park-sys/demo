@@ -87,6 +87,61 @@ def zone_view(conn, mall, adapter, start, end, vehicle, now):
 MAX_ADVANCE_DAYS = 5          # nobody can book or look at availability more than this far ahead
 
 
+# ---- cancellation policy (one place to change it)
+FREE_CANCEL_MINUTES = 60      # free (full refund) until this long before the start time
+GRACE_MINUTES = 5             # ...and always free in the first minutes after paying, whatever the start time
+# Cancelling later than that, but before the start, refunds everything except the first hour (with its fee and GST).
+# Once the booking has started it can't be cancelled.
+
+
+def cancel_terms(b, now):
+    """What would happen if this paid booking were cancelled now. b needs: status, start_ts, amount, paid_at, vehicle_type, f, e (mall rates)."""
+    start = b["start_ts"]
+    free_until = start - FREE_CANCEL_MINUTES * 60
+    if b["paid_at"]:
+        free_until = max(free_until, b["paid_at"] + GRACE_MINUTES * 60)
+    free_until = min(free_until, start)
+    if b["status"] != "paid":
+        return {"can_cancel": False, "kind": "none", "refund": 0, "kept": 0, "free_until": free_until}
+    if now >= start:
+        return {"can_cancel": False, "kind": "closed", "refund": 0, "kept": b["amount"], "free_until": free_until}
+    if now <= free_until:
+        return {"can_cancel": True, "kind": "free", "refund": b["amount"], "kept": 0, "free_until": free_until}
+    kept = min(b["amount"], quote(b["f"], b["e"], b["vehicle_type"], 1)["total"])
+    return {"can_cancel": True, "kind": "late", "refund": b["amount"] - kept, "kept": kept, "free_until": free_until}
+
+
+def cancel(conn, booking_id, user_id, now=None):
+    """Cancel a paid booking and refund according to the policy. Returns the terms that were applied, or None when it was
+    already cancelled (so a double tap or a retry never refunds twice). The slot is free again at once because only
+    'paid' and live 'held' bookings block a slot."""
+    now = now or time.time()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        b = conn.execute("""SELECT b.*, m.first_hour_rate f, m.extra_hour_rate e FROM bookings b JOIN slots s ON s.id=b.slot_id
+            JOIN zones z ON z.id=s.zone_id JOIN parking_lots l ON l.id=z.lot_id JOIN malls m ON m.id=l.mall_id
+            WHERE b.id=? AND b.user_id=?""", (booking_id, user_id)).fetchone()
+        if not b:
+            raise BookingError("not_found", "Booking not found.", 404)
+        if b["status"] == "cancelled":
+            conn.execute("COMMIT")
+            return None
+        t = cancel_terms(b, now)
+        if b["status"] != "paid":
+            raise BookingError("not_paid", "Only a confirmed booking can be cancelled.", 409)
+        if not t["can_cancel"]:
+            raise BookingError("too_late", "This booking has already started, so it can't be cancelled.", 409)
+        ref = payments.refund(booking_id, t["refund"], b["payment_ref"])
+        conn.execute("UPDATE bookings SET status='cancelled', cancelled_at=?, refund_amount=?, refund_ref=? WHERE id=?",
+                     (now, t["refund"], ref, booking_id))
+        conn.execute("COMMIT")
+        return t
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+
+
 def check_not_too_far(start_ts, now):
     if start_ts > now + MAX_ADVANCE_DAYS * 86400:
         raise BookingError("too_far", f"You can book up to {MAX_ADVANCE_DAYS} days ahead. Pick an earlier date.", 400)
@@ -157,7 +212,7 @@ def pay(conn, booking_id, user_id, vehicle_no, now=None):
             raise BookingError("vehicle_busy", f"Vehicle {vehicle_no} already has a booking for this time "
                                f"({other['mall']}, {other['zone']} {other['slot']}). One vehicle can't be in two places.")
         ref = payments.charge(booking_id, b["amount"])
-        conn.execute("UPDATE bookings SET status='paid', vehicle_no=?, payment_ref=? WHERE id=?", (vehicle_no, ref, booking_id))
+        conn.execute("UPDATE bookings SET status='paid', vehicle_no=?, payment_ref=?, paid_at=? WHERE id=?", (vehicle_no, ref, now, booking_id))
         conn.execute("COMMIT")
         return True                           # newly paid just now
     except BaseException:

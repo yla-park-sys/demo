@@ -78,11 +78,14 @@ def create_app(db_path=None, simulate=True):
         return now, start, start + hours * 3600, hours, vehicle
 
     def booking_json(bid):
-        r = g.db.execute("""SELECT b.*, s.label slot_label, z.name zone_name, m.name mall_name, m.area mall_area, m.slug mall_slug, m.lat mall_lat, m.lng mall_lng
+        r = g.db.execute("""SELECT b.*, s.label slot_label, z.name zone_name, m.name mall_name, m.area mall_area, m.slug mall_slug, m.lat mall_lat, m.lng mall_lng,
+            m.first_hour_rate f, m.extra_hour_rate e
             FROM bookings b JOIN slots s ON s.id=b.slot_id JOIN zones z ON z.id=s.zone_id
             JOIN parking_lots l ON l.id=z.lot_id JOIN malls m ON m.id=l.mall_id WHERE b.id=?""", (bid,)).fetchone()
         d = {k: r[k] for k in ("id", "code", "status", "slot_id", "slot_label", "zone_name", "mall_name", "mall_area", "mall_slug", "mall_lat", "mall_lng",
                                "vehicle_type", "vehicle_no", "start_ts", "end_ts", "amount", "payment_ref")}
+        d["cancelled_at"], d["refund_amount"] = r["cancelled_at"], r["refund_amount"]
+        d["cancel"] = service.cancel_terms(r, time.time()) if r["status"] == "paid" else None
         d["hold_seconds_left"] = max(0, round(r["hold_expires_at"] - time.time())) if r["status"] == "held" else 0
         return d
 
@@ -310,6 +313,16 @@ def create_app(db_path=None, simulate=True):
                 pass   # payment already went through; a full vehicle list must not turn that into an error
         return jsonify(out)
 
+    @app.post("/api/bookings/<int:bid>/cancel")
+    @auth
+    def cancel_booking(bid):
+        terms = service.cancel(g.db, bid, g.user["id"])
+        out = booking_json(bid)
+        if terms is not None and g.user["email"] and notify.should_send():       # cancellation email: once, in the background
+            mailer.in_background(notify.send_cancellation, g.user["email"], dict(out), g.user["name"])
+        out["just_cancelled"] = terms is not None
+        return jsonify(out)
+
     @app.post("/api/bookings/<int:bid>/release")
     @auth
     def release(bid):
@@ -326,8 +339,8 @@ def create_app(db_path=None, simulate=True):
     @app.get("/api/me/bookings")
     @auth
     def my_bookings():
-        # Only confirmed (paid) bookings are listed. Unpaid holds live on the booking page and never show up here.
-        ids = [r[0] for r in g.db.execute("SELECT id FROM bookings WHERE user_id=? AND status='paid' ORDER BY start_ts DESC", (g.user["id"],))]
+        # Confirmed (paid) and cancelled bookings are listed. Unpaid holds live on the booking page and never show up here.
+        ids = [r[0] for r in g.db.execute("SELECT id FROM bookings WHERE user_id=? AND status IN ('paid','cancelled') ORDER BY start_ts DESC", (g.user["id"],))]
         return jsonify(bookings=[booking_json(i) for i in ids], server_time=time.time())
 
     @app.get("/api/qr/<code>.svg")

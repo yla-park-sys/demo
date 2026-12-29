@@ -235,3 +235,56 @@ def test_confirmation_email_escapes_names_and_shows_real_payment_wording():
     subject, html, text = notify.content(b, "<i>Asha</i>")
     assert "<b>Mall</b>" not in html and "&lt;b&gt;Mall&lt;/b&gt;" in html and "&lt;i&gt;Asha&lt;/i&gt;" in html
     assert "no real payment" not in text and "₹1,234" in text and "2 hours" in text
+
+
+# ---------- cancellation: endpoint and email ----------
+def test_cancel_endpoint_refunds_lists_it_and_emails_once(mail):
+    c, sent, switch = mail
+    switch(True)
+    h, bid, pay = _paid_booking(c, "asha@example.com")
+    assert pay().status_code == 200
+    b = c.get(f"/api/bookings/{bid}", headers=h).get_json()
+    assert b["cancel"]["kind"] == "free" and b["cancel"]["can_cancel"]
+    n = len(sent)
+    r = c.post(f"/api/bookings/{bid}/cancel", headers=h)
+    out = r.get_json()
+    assert r.status_code == 200 and out["status"] == "cancelled" and out["refund_amount"] == b["amount"] and out["just_cancelled"] and out["cancel"] is None
+    assert len(sent) == n + 1
+    to, subject, html, text = sent[-1]
+    assert to == "asha@example.com" and subject.startswith("Booking cancelled: Phoenix Marketcity")
+    assert b["code"] in text and b["code"] in html and "Hi Asha Rao," in text and "no real money" in text      # preview booking: nothing was really charged
+    again = c.post(f"/api/bookings/{bid}/cancel", headers=h).get_json()
+    assert again["status"] == "cancelled" and again["just_cancelled"] is False and len(sent) == n + 1          # no second email, no second refund
+    mine = c.get("/api/me/bookings", headers=h).get_json()["bookings"]
+    assert [x["status"] for x in mine if x["id"] == bid] == ["cancelled"]
+
+
+def test_cancel_endpoint_blocks_other_users_and_unpaid(mail):
+    c, sent, switch = mail
+    switch(False)
+    h, bid, pay = _paid_booking(c, "asha@example.com")
+    assert c.post(f"/api/bookings/{bid}/cancel", headers=h).status_code == 409           # still only held, not paid
+    pay()
+    c.post("/api/auth/request-otp", json={"email": "other@example.com"})
+    h2 = {"Authorization": "Bearer " + c.post("/api/auth/verify", json={"email": "other@example.com", "otp": "123456"}).get_json()["token"]}
+    assert c.post(f"/api/bookings/{bid}/cancel", headers=h2).status_code == 404
+    assert c.post(f"/api/bookings/{bid}/cancel").status_code == 401
+    assert c.post(f"/api/bookings/{bid}/cancel", headers=h).status_code == 200 and sent == []   # demo mode: cancelled, no email
+
+
+def test_confirmation_email_states_the_cancellation_rule(mail):
+    c, sent, switch = mail
+    switch(True)
+    h, bid, pay = _paid_booking(c, "asha@example.com")
+    pay()
+    assert "Free cancellation until" in sent[0][3] and "Free cancellation until" in sent[0][2]
+
+
+def test_cancellation_email_wording_for_real_payments_and_late_cancels():
+    from yahalagao import notify
+    b = dict(id=7, code="YL-ABC123", mall_name="Mall <x>", mall_area="Saket", zone_name="L1", slot_label="A1", start_ts=1798200000,
+             end_ts=1798207200, amount=1234, payment_ref="pay_RAZOR123", refund_amount=900)
+    subject, html, text = notify.cancellation_content(b, "Asha")
+    assert "₹900 will be refunded" in text and "5 to 7 working days" in text and "Mall &lt;x&gt;" in html
+    b["refund_amount"] = 0
+    assert "too close to the start time" in notify.cancellation_content(b)[2]

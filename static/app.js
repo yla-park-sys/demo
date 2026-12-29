@@ -300,8 +300,12 @@ function viewHome() {
   <h1>Park before you <em>arrive.</em></h1><p>See free bays at the mall in real time, hold one for 10 minutes and drive straight in.</p>
   <div class="stat"><i class="pulse"></i><span id="stat">Loading malls…</span></div><svg viewBox="0 0 460 300" aria-hidden="true"><g fill="none" stroke="#5eead4" stroke-opacity=".35" stroke-width="3"><path d="M20 40h420M20 150h420M20 260h420"/><path d="M60 40v110M130 40v110M200 40v110M270 40v110M340 40v110M410 40v110M60 150v110M130 150v110M200 150v110M270 150v110M340 150v110M410 150v110"/></g><rect x="206" y="48" width="58" height="94" rx="14" fill="#5eead4"/><rect x="216" y="70" width="38" height="26" rx="6" fill="#0a2a2d"/><g fill="#ffffff1f"><rect x="66" y="158" width="58" height="94" rx="14"/><rect x="346" y="48" width="58" height="94" rx="14"/><rect x="276" y="158" width="58" height="94" rx="14"/></g><circle cx="235" cy="212" r="26" fill="#fff"/><text x="235" y="222" text-anchor="middle" font-size="30" font-weight="800" fill="#0f766e" font-family="sans-serif">P</text></svg></section>
   <form id="f" class="search">
-    <label class="dest"><span class="lbl">Where are you parking?</span><select name="city" id="city"><option value="">All cities</option>${s.city ? `<option value="${esc(s.city)}" selected>${esc(s.city)}</option>` : ''}</select></label>
-    <div class="row"><label>Date<select name="date"></select></label>
+    <div class="dest"><label class="lbl" for="cityq">Where are you parking?</label>
+      <div class="cb"><svg class="cbi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <input id="cityq" class="cbx" type="text" role="combobox" aria-expanded="false" aria-controls="citylist" aria-autocomplete="list" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="All cities · type to search" value="${esc(s.city)}">
+        <input type="hidden" name="city" id="city" value="${esc(s.city)}">
+        <ul id="citylist" role="listbox" aria-label="Cities" hidden></ul></div></div>
+    <div class="row"><label>Date<input type="date" name="date" required></label>
     <label>Arrival time<select name="time"></select></label></div>
     <div class="row"><label>Duration<select name="hours">${[1, 2, 3, 4, 5, 6, 8, 10].map(h => `<option value="${h}" ${h == s.hours ? 'selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}</select></label>
     <div class="field"><span>Vehicle</span><div class="chips">${[['car', 'Car'], ['bike', 'Bike'], ['ev', 'EV']].map(([v, l]) => `<label class="chip"><input type="radio" name="vehicle" value="${v}" ${s.vehicle === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div></div>
@@ -314,12 +318,13 @@ function viewHome() {
   <div id="morebar"></div>
   <div id="mapwrap" hidden><div id="map" role="application" aria-label="Map of malls"></div><p class="muted small">Map data © OpenStreetMap contributors. The colour of each dot shows how full the mall is. Tap a name for details.</p></div>`;
   const f = $('#f');
-  /* The date and time lists only contain choices that are allowed, so a past or too-late time can't be picked at all. */
+  /* The calendar greys out every day outside today..+5, and the time list only holds allowed times,
+     so a past or too-late arrival can't be picked. */
   function fillWhen(pick = S.search) {
-    const want = clampSearch({ ...S.search, date: pick.date, time: pick.time }), days = daysAvailable(), times = timesFor(want.date);
-    f.date.innerHTML = days.map(x => `<option value="${x.k}">${dayLabel(x)}</option>`).join('');
+    const want = clampSearch({ ...S.search, date: pick.date || '', time: pick.time }), days = daysAvailable(), times = timesFor(want.date);
+    f.date.min = days[0].k; f.date.max = days[days.length - 1].k; f.date.value = want.date;
     f.time.innerHTML = times.map(t => `<option value="${t}">${clock12(t)}</option>`).join('');
-    f.date.value = want.date; f.time.value = want.time;
+    f.time.value = want.time;
     return want;
   }
   fillWhen();
@@ -339,12 +344,49 @@ function viewHome() {
   };
   f.onsubmit = e => { e.preventDefault(); read(); load(); };
   f.onchange = () => { if (read()) load(); };
-  function fillCities() {               // the city list comes from the server, so adding a city needs no change here
-    const el = $('#city'), want = ['', ...S.dir.cities];
-    if ([...el.options].map(o => o.value).join('|') !== want.join('|')) {
-      el.innerHTML = want.map(c => `<option value="${esc(c)}">${c ? esc(c) : 'All cities'}</option>`).join('');
-    }
-    el.value = S.search.city && S.dir.cities.includes(S.search.city) ? S.search.city : '';
+  /* City box with suggestions: type a few letters and matching cities appear (the typed part in bold). The real value lives in the
+     hidden "city" field, so the rest of the page reads it like any other form field. The city list comes from the server. */
+  const cq = $('#cityq'), cl = $('#citylist'), ch = $('#city');
+  let typed = false, act = -1, rows = [];
+  const cities = () => (S.dir ? S.dir.cities : []);
+  const mallsIn = c => S.dir ? S.dir.malls.filter(m => m.city === c).length : 0;
+  function setCity(v) { ch.value = v; cq.value = v; ch.dispatchEvent(new Event('change', { bubbles: true })); }
+  function renderList() {
+    const t = typed ? norm(cq.value).trim() : '';
+    const hit = cities().filter(c => !t || norm(c).includes(t)).sort((a, b) => (norm(a).startsWith(t) ? 0 : 1) - (norm(b).startsWith(t) ? 0 : 1) || a.localeCompare(b));
+    rows = t ? hit : ['', ...hit];
+    if (act >= rows.length) act = rows.length - 1;
+    const bold = c => { const i = norm(c).indexOf(t); return t && i >= 0 ? `${esc(c.slice(0, i))}<b>${esc(c.slice(i, i + t.length))}</b>${esc(c.slice(i + t.length))}` : esc(c); };
+    cl.innerHTML = rows.length ? rows.map((c, i) => `<li role="option" id="co${i}" data-v="${esc(c)}" class="${i === act ? 'act' : ''}" aria-selected="${c === ch.value}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-10.5a6.5 6.5 0 0113 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.3"/></svg>
+      <span>${c ? bold(c) : 'All cities'}<small>${c ? `${mallsIn(c)} malls` : 'Featured and nearby malls'}</small></span></li>`).join('')
+      : `<li class="none" role="option" aria-disabled="true">No city matches “${esc(cq.value)}”<small>Try ${esc(cities().slice(0, 3).join(', '))}</small></li>`;
+    cq.setAttribute('aria-activedescendant', act >= 0 ? 'co' + act : '');
+  }
+  const openList = () => { renderList(); cl.hidden = false; cq.setAttribute('aria-expanded', 'true'); };
+  const closeList = () => { cl.hidden = true; cq.setAttribute('aria-expanded', 'false'); act = -1; typed = false; };
+  /* Leaving the box: an exact city name counts as chosen, an emptied box means all cities, anything else goes back to the last choice. */
+  function settle() {
+    const t = norm(cq.value).trim(), exact = cities().find(c => norm(c) === t);
+    if (exact) setCity(exact); else if (!t) setCity(''); else cq.value = ch.value;
+  }
+  cq.addEventListener('focus', () => { typed = false; act = -1; cq.select(); openList(); });
+  cq.addEventListener('click', () => { if (cl.hidden) { typed = false; openList(); } });
+  cq.addEventListener('input', () => { typed = true; act = cq.value.trim() ? 0 : -1; openList(); });
+  cq.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); if (cl.hidden) return openList();
+      act = (act + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length; renderList();
+      const li = $(`#co${act}`); if (li) li.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && !cl.hidden && act >= 0 && rows[act] !== undefined) { e.preventDefault(); setCity(rows[act]); closeList(); cq.blur(); }
+    else if (e.key === 'Escape') { cq.value = ch.value; closeList(); }
+  });
+  cq.addEventListener('blur', () => { settle(); closeList(); });
+  cl.addEventListener('mousedown', e => e.preventDefault());                       // keep focus in the box so the tap isn't lost to the blur
+  cl.addEventListener('click', e => { const li = e.target.closest('li[data-v]'); if (li) { setCity(li.dataset.v); closeList(); cq.blur(); } });
+  function fillCities() {
+    const want = S.search.city && cities().includes(S.search.city) ? S.search.city : '';
+    ch.value = want; if (document.activeElement !== cq) cq.value = want;
   }
 
   async function load() {
@@ -381,7 +423,7 @@ function viewHome() {
   $('#morebar').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.more) { limit += PAGE; load(); }
-    else if (b.dataset.all) { f.city.value = b.dataset.all; read(); load(); }
+    else if (b.dataset.all) { setCity(b.dataset.all); }
   };
   function list(ms) {
     const shown = S.loc && S.sel && S.sel.mode !== 'featured' ? [...ms].sort((a, b) => distKm(a) - distKm(b)) : ms;
@@ -564,6 +606,7 @@ async function viewBook(slug) {
       <div><span>Booking fee</span><b>${inr(q.fee)}</b></div><div><span>GST (18%)</span><b>${inr(q.gst)}</b></div>
       <div class="tot"><span>Total</span><b>${inr(q.total)}</b></div></div>
       <button class="btn" id="payBtn" ${h ? '' : 'disabled'}>Pay and book · ${inr(q.total)}</button>
+      <p class="policy" id="policyLine">${esc(payPolicy())}</p>
       <p class="muted small">Demo payment. No real money is charged.</p>`;
     $('#vno').oninput = e => {
       st.vno = e.target.value;
@@ -581,6 +624,12 @@ async function viewBook(slug) {
       } catch (e) { toast(e.message); if (e.code === 'hold_expired' || e.code === 'vehicle_busy') { st.hold = null; drawPay(); load(); } }
     };
     countdown();
+  }
+  /* The rule is shown before paying, so there are no surprises later. */
+  function payPolicy() {
+    const start = new Date(`${S.search.date}T${S.search.time}`).getTime(), free = start - 60 * 60000;
+    return Date.now() <= free ? `Free cancellation until ${fmt(free / 1000)}. After that the first hour, fee and GST are kept. Once parking has started you can't cancel.`
+      : 'Free cancellation for 5 minutes after you pay. After that the first hour, fee and GST are kept. Once parking has started you cannot cancel.';
   }
   let cdTimer;
   function countdown() {
@@ -609,19 +658,51 @@ async function viewBook(slug) {
   await load(); every(load, 5000);
 }
 
+/* ---------- cancellation ---------- */
+/* One line that states the rule for a booking, used on the confirmation page and My bookings. */
+function cancelLine(b) {
+  const c = b.cancel; if (!c) return '';
+  if (c.kind === 'free') return `Free cancellation until ${fmt(c.free_until)}.`;
+  if (c.kind === 'late') return `Cancelling now keeps ${inr(c.kept)} (the first hour, fee and GST). You'd get ${inr(c.refund)} back.`;
+  if (c.kind === 'closed') return 'This booking has started, so it can no longer be cancelled.';
+  return '';
+}
+function askCancel(b, done) {
+  const c = b.cancel; if (!c || !c.can_cancel) return;
+  const m = sheet(`<h2>Cancel this booking?</h2>
+    <p class="muted">${esc(b.mall_name)} · ${esc(b.zone_name)} ${esc(b.slot_label)}<br>${fmt(b.start_ts)} → ${fmt(b.end_ts)}</p>
+    <div class="bill"><div><span>You paid</span><b>${inr(b.amount)}</b></div>${c.kept ? `<div><span>Kept (first hour, fee and GST)</span><b>− ${inr(c.kept)}</b></div>` : ''}
+    <div class="tot"><span>Refund</span><b>${inr(c.refund)}</b></div></div>
+    <p class="muted small">${c.kind === 'free' ? 'You are inside the free cancellation time, so you get everything back.' : 'This is within 1 hour of the start time, so part of the payment is kept.'}
+    The slot is released straight away. This can't be undone.</p>
+    <button class="btn danger" id="yesCancel">Cancel booking</button><button class="btn ghost" id="keepIt">Keep my booking</button>`);
+  $('#keepIt').onclick = closeModal;
+  $('#yesCancel').onclick = async () => {
+    const btn = $('#yesCancel'); btn.disabled = true; btn.textContent = 'Cancelling…';
+    try {
+      const r = await api(`/bookings/${b.id}/cancel`, { method: 'POST' });
+      closeModal(); toast(r.refund_amount ? `Booking cancelled. Refund of ${inr(r.refund_amount)} started.` : 'Booking cancelled.'); done(r);
+    } catch (e) { closeModal(); toast(e.message); done(null); }
+  };
+  return m;
+}
+
 /* ---------- confirmation ---------- */
 async function viewConfirm(id) {
   if (!S.token) return openLogin(route);
   try {
-    const b = await api('/bookings/' + id), paid = b.status === 'paid';
-    $('#app').innerHTML = `<section class="ticket confirm"><div class="tick">${paid ? '✓' : '!'}</div>
-      <h1>${paid ? 'Booking confirmed' : 'Payment pending'}</h1>${paid && S.user && S.user.name ? `<p class="muted">Thank you, ${esc(firstName(S.user.name))}</p>` : ''}<p class="muted">Booking ID</p><div class="code">${esc(b.code)}</div>
+    const b = await api('/bookings/' + id), paid = b.status === 'paid', cancelled = b.status === 'cancelled';
+    $('#app').innerHTML = `<section class="ticket confirm"><div class="tick ${cancelled ? 'x' : ''}">${paid ? '✓' : cancelled ? '✕' : '!'}</div>
+      <h1>${paid ? 'Booking confirmed' : cancelled ? 'Booking cancelled' : 'Payment pending'}</h1>${paid && S.user && S.user.name ? `<p class="muted">Thank you, ${esc(firstName(S.user.name))}</p>` : ''}<p class="muted">Booking ID</p><div class="code">${esc(b.code)}</div>
       ${paid ? `<img class="qr" src="/api/qr/${encodeURIComponent(b.code)}.svg" alt="QR code for booking ${esc(b.code)}"><p class="muted">Scan this at the gate.</p>` : ''}
       <div class="perf"></div><dl><dt>Mall</dt><dd>${esc(b.mall_name)}</dd><dt>Slot</dt><dd>${esc(b.zone_name)} · ${esc(b.slot_label)}</dd>
       <dt>Vehicle</dt><dd>${esc(b.vehicle_no || '–')}</dd><dt>From</dt><dd>${fmt(b.start_ts)}</dd><dt>Until</dt><dd>${fmt(b.end_ts)}</dd>
-      <dt>${paid ? 'Paid' : 'Amount'}</dt><dd>${inr(b.amount)}</dd></dl>
+      <dt>${paid || cancelled ? 'Paid' : 'Amount'}</dt><dd>${inr(b.amount)}</dd>${cancelled ? `<dt>Refund</dt><dd>${inr(b.refund_amount || 0)}</dd>` : ''}</dl>
+      ${paid && b.cancel ? `<p class="policy">${esc(cancelLine(b))}</p>` : ''}${cancelled ? `<p class="policy">Cancelled ${fmt(b.cancelled_at)}. The slot was released.${b.refund_amount ? ' Refunds usually reach your payment method in 5 to 7 working days.' : ''}</p>` : ''}
       <div class="actions"><a class="btn" href="#/bookings">My bookings</a>
-      <a class="btn ghost" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(b.mall_lat + ',' + b.mall_lng)}" target="_blank" rel="noopener">Directions</a></div></section>`;
+      ${paid ? `<a class="btn ghost" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(b.mall_lat + ',' + b.mall_lng)}" target="_blank" rel="noopener">Directions</a>` : ''}</div>
+      ${paid && b.cancel && b.cancel.can_cancel ? `<button type="button" class="link danger cancelBtn" id="cancelBk">Cancel booking</button>` : ''}</section>`;
+    const cb = $('#cancelBk'); if (cb) cb.onclick = () => askCancel(b, r => { if (r !== undefined) viewConfirm(id); });
   } catch (e) { $('#app').innerHTML = `<p class="warn">${esc(e.message)}</p><a class="btn" href="#/">Back to search</a>`; }
 }
 
@@ -630,13 +711,18 @@ async function viewBookings() {
   if (!S.token) { $('#app').innerHTML = `<h1>My bookings</h1><p class="muted">Log in to see your bookings.</p><button class="btn" id="li">Log in</button>`; $('#li').onclick = () => openLogin(route); return; }
   try {
     const { bookings, server_time } = await api('/me/bookings');
-    const card = b => `<a class="card bk" href="#/confirm/${b.id}"><div class="mh"><div><h3>${esc(b.mall_name)}</h3>
+    const tagOf = b => b.status === 'cancelled' ? ['Cancelled', 'cx'] : b.end_ts < server_time ? ['Completed', 'past'] : ['Upcoming', ''];
+    const card = b => { const [tl, tc] = tagOf(b); return `<div class="card bk ${tc === 'cx' ? 'cxd' : ''}"><a class="bklink" href="#/confirm/${b.id}"><div class="mh"><div><h3>${esc(b.mall_name)}</h3>
       <p class="muted">${esc(b.zone_name)} · ${esc(b.slot_label)} · ${esc(b.vehicle_no || b.vehicle_type)}</p></div>
-      <span class="tag ${b.status === 'held' ? 'pend' : b.end_ts < server_time ? 'past' : ''}">${b.status === 'held' ? 'Payment pending' : b.end_ts < server_time ? 'Completed' : 'Upcoming'}</span></div>
-      <p>${fmt(b.start_ts)} → ${fmt(b.end_ts)} · <b>${inr(b.amount)}</b> · ${esc(b.code)}</p></a>`;
-    const up = bookings.filter(b => b.end_ts >= server_time).reverse(), past = bookings.filter(b => b.end_ts < server_time);
+      <span class="tag ${tc}">${tl}</span></div>
+      <p>${fmt(b.start_ts)} → ${fmt(b.end_ts)} · <b>${inr(b.amount)}</b> · ${esc(b.code)}</p>
+      ${b.status === 'cancelled' ? `<p class="policy">Refund ${inr(b.refund_amount || 0)}</p>` : b.cancel && b.cancel.kind !== 'closed' ? `<p class="policy">${esc(cancelLine(b))}</p>` : ''}</a>
+      ${b.cancel && b.cancel.can_cancel ? `<div class="bkfoot"><button type="button" class="link danger" data-cancel="${b.id}">Cancel booking</button></div>` : ''}</div>`; };
+    const live = b => b.status !== 'cancelled' && b.end_ts >= server_time;
+    const up = bookings.filter(live).reverse(), past = bookings.filter(b => !live(b));
     $('#app').innerHTML = `<h1>My bookings</h1><h2>Upcoming</h2>${up.map(card).join('') || '<p class="muted">Nothing upcoming. <a href="#/">Find parking</a></p>'}
-      <h2 style="margin-top:20px">Past</h2>${past.map(card).join('') || '<p class="muted">No past bookings yet.</p>'}`;
+      <h2 style="margin-top:20px">Past and cancelled</h2>${past.map(card).join('') || '<p class="muted">No past bookings yet.</p>'}`;
+    document.querySelectorAll('[data-cancel]').forEach(btn => btn.onclick = () => { const b = bookings.find(x => x.id == btn.dataset.cancel); askCancel(b, r => { if (r !== undefined) viewBookings(); }); });
   } catch (e) { $('#app').innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
 }
 

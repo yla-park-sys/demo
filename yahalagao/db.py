@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS slots(id INTEGER PRIMARY KEY, zone_id INTEGER NOT NUL
 CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL,
   user_id INTEGER NOT NULL REFERENCES users(id), slot_id INTEGER NOT NULL REFERENCES slots(id),
   vehicle_type TEXT NOT NULL, vehicle_no TEXT, start_ts REAL NOT NULL, end_ts REAL NOT NULL,
-  status TEXT NOT NULL,            -- held | paid | expired | released
+  status TEXT NOT NULL,            -- held | paid | cancelled | expired | released
   hold_expires_at REAL, amount INTEGER NOT NULL, payment_ref TEXT, created_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_b_slot ON bookings(slot_id, status, start_ts, end_ts);
 CREATE INDEX IF NOT EXISTS ix_b_user ON bookings(user_id);
@@ -70,7 +70,9 @@ def _migrate(c):
     for table, col, ddl in (("users", "name", "TEXT"), ("users", "email", "TEXT"), ("malls", "lat", "REAL"), ("malls", "lng", "REAL"), ("malls", "city", "TEXT"),
                              ("users", "dl_number", "TEXT"), ("users", "dl_expiry", "TEXT"), ("users", "addr_line", "TEXT"),
                              ("users", "addr_city", "TEXT"), ("users", "addr_pincode", "TEXT"),
-                             ("vehicles", "model", "TEXT"), ("vehicles", "colour", "TEXT")):
+                             ("vehicles", "model", "TEXT"), ("vehicles", "colour", "TEXT"),
+                             ("bookings", "paid_at", "REAL"), ("bookings", "cancelled_at", "REAL"),
+                             ("bookings", "refund_amount", "INTEGER"), ("bookings", "refund_ref", "TEXT")):
         if col not in _cols(c, table):
             c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
     # Sign-in is by email now, so a user may have no phone number. Old databases had phone NOT NULL: rebuild the table once.

@@ -203,9 +203,21 @@ booking and its QR code, and a directions link). Sent through Brevo from `no-rep
 ## Booking window (v3.4)
 Slots can only be booked, and availability only looked up, up to **5 days ahead** (`MAX_ADVANCE_DAYS` in `yahalagao/service.py`, mirrored by `MAX_DAYS` in `static/app.js`).
 The server enforces it (error `too_far`), so it can't be got around by calling the API directly.
-The Date and Arrival time fields are dropdowns that only list allowed choices: today to 5 days ahead, and for today only times from the next quarter hour onward (for the last day, only up to the current clock time). A saved or stale search outside that is moved to the nearest allowed choice.
+Date is a calendar whose selectable days run from today to 5 days ahead (everything else is greyed out). Arrival time is a dropdown that only lists allowed times: for today from the next quarter hour onward, and for the last day only up to the current clock time. A saved or stale search outside that is moved to the nearest allowed choice.
 To change the limit, change both constants.
 
 ## Search bar (v3.5)
-The free-text "Mall or area" box is gone. Visitors pick a **city** (the first field of a booking.com-style bar: city, date, arrival time, duration, vehicle, Search) and that city's malls are listed straight away.
+The free-text "Mall or area" box is gone. Visitors pick a **city** by typing in a box that suggests cities as they type (the first field of a booking.com-style bar: city, date, arrival time, duration, vehicle, Search) and that city's malls are listed straight away.
 With "All cities" the home page shows the featured malls, or the nearest ones once location is shared. Searches saved in an older browser session that still contain free text are ignored.
+
+## Cancellation (v3.8)
+Rules (all in `yahalagao/service.py`, constants `FREE_CANCEL_MINUTES = 60`, `GRACE_MINUTES = 5`):
+- **Free** (full refund, fee and GST included) until 1 hour before the start time, and always for 5 minutes after paying.
+- **Late** (less than 1 hour before the start): the first hour with its fee and GST is kept, the rest is refunded. A 1-hour booking gets nothing back.
+- **Started**: can't be cancelled.
+The rule is shown before paying (booking panel), on the confirmation page, in My bookings and in the confirmation email.
+
+Where to cancel: **My bookings** (a "Cancel booking" link on each upcoming booking) and the **confirmation page** of a booking. Both open a sheet that shows the refund before the person confirms.
+`POST /api/bookings/<id>/cancel` (owner only) cancels, marks the booking `cancelled` (`cancelled_at`, `refund_amount`, `refund_ref`), frees the slot at once and sends the cancellation email in the background (real emails only when Brevo is set up). Calling it twice refunds once.
+Refunds are fake for now: `payments.refund()` is marked as the Razorpay plug-in point (refund API on the stored payment id).
+Existing bookings paid before this version have no `paid_at`, so they get no 5-minute grace period, only the 1-hour rule.

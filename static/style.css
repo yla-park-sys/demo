@@ -223,10 +223,22 @@ details.more .ic{font-size:1.2rem}
 .search{border:3px solid var(--teal)}
 .search .lbl{display:block}
 .search>.dest{grid-column:1/-1}
-.search .dest select{font-weight:700;font-size:1.05rem}
+.search>.dest{display:grid;gap:5px;position:relative;z-index:5}
+.dest .lbl{font:700 .72rem var(--fb);letter-spacing:.09em;text-transform:uppercase;color:var(--mut)}
+.cb{position:relative}
+.cb .cbi{position:absolute;left:14px;top:50%;width:20px;height:20px;transform:translateY(-50%);fill:none;stroke:var(--mut);stroke-width:2;stroke-linecap:round;pointer-events:none}
+.search .cbx{font-weight:700;font-size:1.05rem;padding-left:42px}
+#citylist{position:absolute;left:0;right:0;top:calc(100% + 6px);margin:0;padding:6px 0;list-style:none;background:#fff;border-radius:14px;box-shadow:0 14px 40px -8px #16262b66,0 0 0 1px var(--line);max-height:min(320px,50vh);overflow-y:auto;z-index:30;min-width:240px}
+#citylist li{display:flex;gap:12px;align-items:center;padding:11px 14px;cursor:pointer;border-bottom:1px solid #eef2f2;font-size:1rem;color:var(--ink);text-transform:none;letter-spacing:0}
+#citylist li:last-child{border-bottom:0}
+#citylist li.act,#citylist li:hover{background:var(--mist)}
+#citylist li svg{flex:none;width:20px;height:20px;fill:none;stroke:var(--mut);stroke-width:1.7}
+#citylist li small{display:block;font-size:.8rem;color:var(--mut);margin-top:1px;font-weight:500}
+#citylist li b{font-weight:800}
+#citylist li.none{cursor:default;display:block;color:var(--mut)}
 .search .go{min-height:50px;font-size:1.05rem}
 @media(min-width:1101px){
-  .search{grid-template-columns:1.6fr 1.15fr .9fr 1fr 200px auto;align-items:end}
+  .search{grid-template-columns:1.5fr 1.1fr 1.05fr .95fr 200px auto;align-items:end}
   .search>.dest{grid-column:auto}.search>.row{display:contents}
   .search>.go{grid-column:auto;width:auto;min-width:120px}
 }
@@ -255,3 +267,13 @@ details.more .ic{font-size:1.2rem}
 @media (prefers-reduced-motion:reduce){.you i{animation:none}}
 
 .toolbar .seg{margin-left:auto}
+
+/* cancellation */
+.btn.danger{background:var(--bad)}.btn.danger:hover{background:#b02e2e}
+.policy{font-size:.88rem;color:var(--mut);margin:10px 0 0;line-height:1.4}
+.bk.cxd{border-left-color:var(--bad);opacity:.85}.tag.cx{background:#fbdcdc;color:#9b2222}
+.bklink{display:block;text-decoration:none;color:inherit}
+.bkfoot{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);display:flex;justify-content:flex-end}
+.bkfoot .link{padding:10px 4px}
+.ticket .tick.x{background:#fbdcdc;color:#9b2222}
+.cancelBtn{display:block;margin:14px auto 0;padding:10px 4px}
