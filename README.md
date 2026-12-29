@@ -199,3 +199,13 @@ booking and its QR code, and a directions link). Sent through Brevo from `no-rep
   references (not starting with `FAKE-`) are stored, i.e. after Razorpay is plugged in.
 * `PUBLIC_URL` (default `https://yahalagao.com`) is the address used in the "Open booking" link.
 * Code: `yahalagao/mailer.py` (sending), `yahalagao/notify.py` (the message).
+
+## Booking window (v3.4)
+Slots can only be booked, and availability only looked up, up to **5 days ahead** (`MAX_ADVANCE_DAYS` in `yahalagao/service.py`, mirrored by `MAX_DAYS` in `static/app.js`).
+The server enforces it (error `too_far`), so it can't be got around by calling the API directly.
+The Date and Arrival time fields are dropdowns that only list allowed choices: today to 5 days ahead, and for today only times from the next quarter hour onward (for the last day, only up to the current clock time). A saved or stale search outside that is moved to the nearest allowed choice.
+To change the limit, change both constants.
+
+## Search bar (v3.5)
+The free-text "Mall or area" box is gone. Visitors pick a **city** (the first field of a booking.com-style bar: city, date, arrival time, duration, vehicle, Search) and that city's malls are listed straight away.
+With "All cities" the home page shows the featured malls, or the nearest ones once location is shared. Searches saved in an older browser session that still contain free text are ignored.

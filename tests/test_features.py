@@ -168,7 +168,8 @@ def test_busy_hints_follow_a_realistic_day():
 
 
 def test_busy_and_map_data_in_api(client):
-    start = datetime.fromtimestamp(ist_ts(2027, 1, 6, 19), timezone.utc).isoformat()
+    d = datetime.fromtimestamp(time.time() + 2 * 86400, timezone.utc)                 # two days from now: inside the 5-day booking window
+    start = datetime.fromtimestamp(ist_ts(d.year, d.month, d.day, 19), timezone.utc).isoformat()
     ms = client.get("/api/malls", query_string={"start": start}).get_json()["malls"]
     assert len(ms) == 21 and all(m["lat"] and m["lng"] and m["directions_url"].startswith("https://www.google.com/maps/dir/") for m in ms)
     assert all(m["busy"]["level"] and m["busy"]["text"] for m in ms)
@@ -447,3 +448,22 @@ def test_bad_plate_is_refused_when_paying_and_saving(client):
     assert client.post("/api/me/vehicles", json={"plate": "ZZ99ZZ9999", "vehicle_type": "car"}, headers=h).status_code == 400
     ok = client.post(f"/api/bookings/{b['id']}/pay", json={"vehicle_no": "22 bh 1234 aa"}, headers=h).get_json()
     assert ok["status"] == "paid" and ok["vehicle_no"] == "22 BH 1234 AA"
+
+
+def test_bookings_only_up_to_five_days_ahead(client):
+    from datetime import datetime, timezone
+    h, _ = login(client, "9000000941")
+    assert client.put("/api/me", json={"name": "Asha Rao"}, headers=h).status_code == 200
+    def iso(days): return datetime.fromtimestamp(time.time() + days * 86400, timezone.utc).isoformat()
+    ok_start = iso(4.9)
+    z = client.get("/api/malls/phoenix-marketcity/zones", query_string={"start": ok_start, "hours": 1, "vehicle": "car"})
+    assert z.status_code == 200
+    slot = next(s["id"] for zz in z.get_json()["zones"] for s in zz["slots"] if s["state"] == "free")
+    assert client.post("/api/holds", json={"slot_id": slot, "vehicle": "car", "start": ok_start, "hours": 1}, headers=h).status_code == 201
+    far = client.post("/api/holds", json={"slot_id": slot, "vehicle": "car", "start": iso(5.2), "hours": 1}, headers=h)
+    assert far.status_code == 400 and far.get_json()["error"] == "too_far"
+    twenty_years = client.post("/api/holds", json={"slot_id": slot, "vehicle": "car", "start": iso(365 * 20), "hours": 1}, headers=h)
+    assert twenty_years.status_code == 400 and twenty_years.get_json()["error"] == "too_far"
+    for url in ("/api/malls/phoenix-marketcity/zones", "/api/malls", "/api/cities/Bengaluru/summary"):
+        r = client.get(url, query_string={"start": iso(30), "hours": 1, "vehicle": "car"})
+        assert r.status_code == 400 and r.get_json()["error"] == "too_far", url

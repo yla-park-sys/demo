@@ -219,9 +219,17 @@ details.more .ic{font-size:1.2rem}
 @media(max-width:420px){.more-body .two{grid-template-columns:1fr}}
 
 
-/* the search box and the city chips each get a full-width row; date/time, duration/vehicle and the button share the next row */
-.search>.qrow{grid-column:1/-1;display:grid;grid-template-columns:minmax(170px,28%) 1fr;gap:14px}
-@media(max-width:620px){.search>.qrow{grid-template-columns:1fr 1fr;gap:10px}.qrow>*{min-width:0}}
+/* booking.com style bar: destination first, then when and for how long, then one big Search button */
+.search{border:3px solid var(--teal)}
+.search .lbl{display:block}
+.search>.dest{grid-column:1/-1}
+.search .dest select{font-weight:700;font-size:1.05rem}
+.search .go{min-height:50px;font-size:1.05rem}
+@media(min-width:1101px){
+  .search{grid-template-columns:1.6fr 1.15fr .9fr 1fr 200px auto;align-items:end}
+  .search>.dest{grid-column:auto}.search>.row{display:contents}
+  .search>.go{grid-column:auto;width:auto;min-width:120px}
+}
 
 /* featured malls: the highlighted trio on the home page */
 .mall.featured{border:2px solid var(--teal);background:linear-gradient(180deg,#f2fbf9 0,#fff 90px);box-shadow:0 2px 4px #0f766e22,0 18px 38px -18px #0f766e88}

@@ -71,6 +71,7 @@ def create_app(db_path=None, simulate=True):
         except ValueError:
             hours = 1
         hours = max(1, min(12, hours))
+        service.check_not_too_far(start, now)
         vehicle = request.args.get("vehicle", "car")
         if vehicle not in service.MULT:
             raise service.BookingError("bad_request", "Vehicle must be car, bike or ev.", 400)

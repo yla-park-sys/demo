@@ -84,6 +84,14 @@ def zone_view(conn, mall, adapter, start, end, vehicle, now):
     return out
 
 
+MAX_ADVANCE_DAYS = 5          # nobody can book or look at availability more than this far ahead
+
+
+def check_not_too_far(start_ts, now):
+    if start_ts > now + MAX_ADVANCE_DAYS * 86400:
+        raise BookingError("too_far", f"You can book up to {MAX_ADVANCE_DAYS} days ahead. Pick an earlier date.", 400)
+
+
 def create_hold(conn, user_id, slot_id, vehicle, start_ts, hours, now=None):
     """Hold a slot for HOLD_SECONDS. Safe against double booking:
     BEGIN IMMEDIATE takes SQLite's write lock before we check for overlaps, so two requests can never
@@ -93,6 +101,7 @@ def create_hold(conn, user_id, slot_id, vehicle, start_ts, hours, now=None):
         raise BookingError("bad_request", "Invalid vehicle type or duration.", 400)
     if start_ts < now - 300:
         raise BookingError("past_time", "Arrival time is in the past.", 400)
+    check_not_too_far(start_ts, now)
     end_ts = start_ts + hours * 3600
     conn.execute("BEGIN IMMEDIATE")
     try:

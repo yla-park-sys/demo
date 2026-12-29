@@ -20,13 +20,44 @@ const firstName = n => String(n || '').trim().split(' ')[0];
 const VNAME = { car: 'Car', bike: 'Bike', ev: 'EV' };
 const lvClass = l => 'lv-' + String(l).toLowerCase().replace(/\s+/g, '');
 
+const MAX_DAYS = 5;               // same limit as the server (service.MAX_ADVANCE_DAYS): bookings only up to 5 days ahead
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const latestStart = () => { const d = new Date(Date.now() + MAX_DAYS * 864e5 - 60000); d.setMinutes(Math.floor(d.getMinutes() / 15) * 15, 0, 0); return d; };
+/* The earliest arrival we offer: the next quarter hour that is still in the future. */
+const earliestStart = () => { const d = new Date(Date.now() + 60000); d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0); return d; };
+const hhmm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const clock12 = v => { const [h, m] = v.split(':').map(Number); return `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`; };
+/* Allowed arrival times (quarter hours) on one day: none in the past, none beyond the 5-day limit. */
+function timesFor(day) {
+  const lo = earliestStart(), hi = latestStart(), out = [];
+  for (let m = 0; m < 1440; m += 15) {
+    const t = new Date(`${day}T${pad(Math.floor(m / 60))}:${pad(m % 60)}`);
+    if (t >= lo && t <= hi) out.push(hhmm(t));
+  }
+  return out;
+}
+/* The days that still have at least one allowed time: today (if it isn't nearly over) up to 5 days ahead. */
+function daysAvailable() {
+  const out = [], base = new Date(); base.setHours(12, 0, 0, 0);
+  for (let i = 0; i <= MAX_DAYS; i++) { const d = new Date(base.getTime() + i * 864e5), k = ymd(d); if (timesFor(k).length) out.push({ k, d, i }); }
+  return out;
+}
+const dayLabel = ({ d, i }) => `${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString('en-IN', { weekday: 'short' })}, ${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`;
+/* Pull a saved, typed or out-of-date choice back to the nearest allowed day and time. Returns the same object when nothing was wrong. */
+function clampSearch(s) {
+  const days = daysAvailable(), day = days.find(x => x.k === s.date) ? s.date : (s.date < ymd(new Date()) ? days[0].k : days[days.length - 1].k);
+  const times = timesFor(day);
+  const time = times.includes(s.time) ? s.time : (s.date !== day || s.time < times[0] ? times[0] : times[times.length - 1]);
+  return day === s.date && time === s.time ? s : { ...s, date: day, time };
+}
+const dropQ = s => { const { q, ...rest } = s; return rest; };      // older saved searches had a free-text box that no longer exists
 function defaultSearch() {
   const d = new Date(Date.now() + 15 * 60000); d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
-  return { q: '', city: '', date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, hours: 2, vehicle: 'car' };
+  return { city: '', date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, hours: 2, vehicle: 'car' };
 }
 const S = {
   token: localStorage.getItem('yl_token'), user: JSON.parse(localStorage.getItem('yl_user') || 'null'),
-  search: JSON.parse(sessionStorage.getItem('yl_search') || 'null') || defaultSearch(), timers: [], fetchedAt: Date.now(),
+  search: clampSearch(dropQ(JSON.parse(sessionStorage.getItem('yl_search') || 'null') || defaultSearch())), timers: [], fetchedAt: Date.now(),
   vehicles: [], waitlist: [], notifs: [], malls: [], loc: null, view: sessionStorage.getItem('yl_view') || 'list',
 };
 const startISO = () => new Date(`${S.search.date}T${S.search.time}`).toISOString();
@@ -240,16 +271,16 @@ function featuredSlugs() {
   const pick = cities.map(c => { const ms = dir.filter(m => m.city === c); return ms[Math.floor(Math.random() * ms.length)].slug; });
   sessionStorage.setItem('yl_featured', JSON.stringify(pick)); return pick;
 }
-/* Which malls to show: 1) what was typed in the search box, 2) else the nearest malls to the visitor (live location),
+/* Which malls to show: 1) the city chosen in the search bar, 2) else the nearest malls to the visitor (live location),
    3) else the featured malls. `total` is how many exist for that choice; only a few are drawn (see `limit`). */
 function selection(limit) {
-  const dir = S.dir.malls, q = norm(S.search.q).split(/\s+/).filter(Boolean);
+  const dir = S.dir.malls;
   const pickedCity = S.dir.cities.includes(S.search.city) ? S.search.city : '';
-  if (q.length || pickedCity) {
-    const hits = dir.filter(m => (!pickedCity || m.city === pickedCity) && q.every(w => norm(`${m.name} ${m.area} ${m.city}`).includes(w)));
+  if (pickedCity) {
+    const hits = dir.filter(m => m.city === pickedCity);
     const ordered = S.loc ? [...hits].sort((a, b) => distKm(a) - distKm(b)) : hits;
     const cs = [...new Set(hits.map(m => m.city))], city = pickedCity || (cs.length === 1 ? cs[0] : null);
-    return { mode: 'search', city, malls: ordered.slice(0, limit), total: hits.length, title: city ? `Malls in ${city}` : 'Search results' };
+    return { mode: 'search', city, malls: ordered.slice(0, limit), total: hits.length, title: `Malls in ${city}` };
   }
   if (S.loc) {
     const all = dir.map(m => ({ m, d: distKm(m) })).sort((a, b) => a.d - b.d);
@@ -260,7 +291,7 @@ function selection(limit) {
   }
   const f = featuredSlugs();
   return { mode: 'featured', city: null, malls: f.map(x => dir.find(m => m.slug === x)), total: FEATURED, title: 'Featured malls',
-           note: S.loc ? 'We have no malls within 60 km of you yet. Search a city above to see its malls.' : 'A few popular malls. Search a city, area or mall above to find more.' };
+           note: S.loc ? 'We have no malls within 60 km of you yet. Choose a city above to see its malls.' : 'A few popular malls. Choose a city above to see all its malls.' };
 }
 function viewHome() {
   const s = S.search, hi = S.user && S.user.name ? `Hi, ${esc(firstName(S.user.name))} · ` : '';
@@ -269,15 +300,12 @@ function viewHome() {
   <h1>Park before you <em>arrive.</em></h1><p>See free bays at the mall in real time, hold one for 10 minutes and drive straight in.</p>
   <div class="stat"><i class="pulse"></i><span id="stat">Loading malls…</span></div><svg viewBox="0 0 460 300" aria-hidden="true"><g fill="none" stroke="#5eead4" stroke-opacity=".35" stroke-width="3"><path d="M20 40h420M20 150h420M20 260h420"/><path d="M60 40v110M130 40v110M200 40v110M270 40v110M340 40v110M410 40v110M60 150v110M130 150v110M200 150v110M270 150v110M340 150v110M410 150v110"/></g><rect x="206" y="48" width="58" height="94" rx="14" fill="#5eead4"/><rect x="216" y="70" width="38" height="26" rx="6" fill="#0a2a2d"/><g fill="#ffffff1f"><rect x="66" y="158" width="58" height="94" rx="14"/><rect x="346" y="48" width="58" height="94" rx="14"/><rect x="276" y="158" width="58" height="94" rx="14"/></g><circle cx="235" cy="212" r="26" fill="#fff"/><text x="235" y="222" text-anchor="middle" font-size="30" font-weight="800" fill="#0f766e" font-family="sans-serif">P</text></svg></section>
   <form id="f" class="search">
-    <div class="qrow">
-      <label>City<select name="city" id="city"><option value="">All cities</option>${s.city ? `<option value="${esc(s.city)}" selected>${esc(s.city)}</option>` : ''}</select></label>
-      <label>Mall or area<input name="q" value="${esc(s.q)}" placeholder="e.g. Saket" autocomplete="off"></label>
-    </div>
-    <div class="row"><label>Date<input type="date" name="date" value="${s.date}" required></label>
-    <label>Arrival time<input type="time" name="time" value="${s.time}" required></label></div>
+    <label class="dest"><span class="lbl">Where are you parking?</span><select name="city" id="city"><option value="">All cities</option>${s.city ? `<option value="${esc(s.city)}" selected>${esc(s.city)}</option>` : ''}</select></label>
+    <div class="row"><label>Date<select name="date"></select></label>
+    <label>Arrival time<select name="time"></select></label></div>
     <div class="row"><label>Duration<select name="hours">${[1, 2, 3, 4, 5, 6, 8, 10].map(h => `<option value="${h}" ${h == s.hours ? 'selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}</select></label>
     <div class="field"><span>Vehicle</span><div class="chips">${[['car', 'Car'], ['bike', 'Bike'], ['ev', 'EV']].map(([v, l]) => `<label class="chip"><input type="radio" name="vehicle" value="${v}" ${s.vehicle === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div></div>
-    <button class="btn" type="submit">Search parking</button></form>
+    <button class="btn go" type="submit">Search</button></form>
   <div class="sec"><h2 id="title">Featured malls</h2><span class="live"><i class="pulse sm"></i>Live · refreshes every 5 sec</span></div>
   <div class="toolbar">
     <div class="seg" role="group" aria-label="View"><button type="button" data-v="list">List</button><button type="button" data-v="map">Map</button></div></div>
@@ -286,17 +314,31 @@ function viewHome() {
   <div id="morebar"></div>
   <div id="mapwrap" hidden><div id="map" role="application" aria-label="Map of malls"></div><p class="muted small">Map data © OpenStreetMap contributors. The colour of each dot shows how full the mall is. Tap a name for details.</p></div>`;
   const f = $('#f');
+  /* The date and time lists only contain choices that are allowed, so a past or too-late time can't be picked at all. */
+  function fillWhen(pick = S.search) {
+    const want = clampSearch({ ...S.search, date: pick.date, time: pick.time }), days = daysAvailable(), times = timesFor(want.date);
+    f.date.innerHTML = days.map(x => `<option value="${x.k}">${dayLabel(x)}</option>`).join('');
+    f.time.innerHTML = times.map(t => `<option value="${t}">${clock12(t)}</option>`).join('');
+    f.date.value = want.date; f.time.value = want.time;
+    return want;
+  }
+  fillWhen();
+  const now = () => fillWhen({ date: f.date.value, time: f.time.value });
+  f.date.addEventListener('focus', now); f.time.addEventListener('focus', now);   // a page left open for a while drops the times that have passed
+  f.date.addEventListener('change', now);   // new day: rebuild the times, keeping the same time when it is allowed
   /* read() returns true only when the form really changed. Reloading on every blur would redraw the buttons under a finger
      that is about to tap "Show more" and the tap would be lost. */
   const read = () => {
-    const d = Object.fromEntries(new FormData(f)), next = { ...d, hours: +d.hours };
+    const d = Object.fromEntries(new FormData(f));
+    let next = { ...d, hours: +d.hours };
+    const fixed = clampSearch(next);
+    if (fixed !== next) { next = fixed; fillWhen(); toast('That time has passed, so we moved you to the next available time'); }
     if (JSON.stringify(next) === JSON.stringify(S.search)) return false;
-    if (norm(d.q) !== norm(S.search.q) || (d.city || '') !== (S.search.city || '')) limit = PAGE;
+    if ((d.city || '') !== (S.search.city || '')) limit = PAGE;
     S.search = next; sessionStorage.setItem('yl_search', JSON.stringify(S.search)); return true;
   };
   f.onsubmit = e => { e.preventDefault(); read(); load(); };
   f.onchange = () => { if (read()) load(); };
-  let typing; f.q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { if (read()) load(); }, 250); });
   function fillCities() {               // the city list comes from the server, so adding a city needs no change here
     const el = $('#city'), want = ['', ...S.dir.cities];
     if ([...el.options].map(o => o.value).join('|') !== want.join('|')) {
@@ -339,7 +381,7 @@ function viewHome() {
   $('#morebar').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.more) { limit += PAGE; load(); }
-    else if (b.dataset.all) { f.q.value = ''; f.city.value = b.dataset.all; read(); load(); }
+    else if (b.dataset.all) { f.city.value = b.dataset.all; read(); load(); }
   };
   function list(ms) {
     const shown = S.loc && S.sel && S.sel.mode !== 'featured' ? [...ms].sort((a, b) => distKm(a) - distKm(b)) : ms;
@@ -356,7 +398,7 @@ function viewHome() {
         <a class="btn ghost" href="${esc(m.directions_url)}" target="_blank" rel="noopener">Directions</a></div>
       ${m.status_key === 'full' ? `<button type="button" class="wait ${waiting ? 'on' : ''}" data-wait="${waiting ? 'leave' : 'join'}" data-slug="${esc(m.slug)}">${waiting ? '🔔 Alert is on. Tap to stop' : '🔔 Notify me when more spots open'}</button>` : ''}
       </article>`;
-    }).join('') : `<p class="muted">No malls match "${esc(S.search.q)}". Try a city such as Mumbai, Delhi or Kolkata.</p>`;
+    }).join('') : `<p class="muted">No malls to show for this city yet. Try Bengaluru, Mumbai, Delhi or Kolkata.</p>`;
     const o = $('#outage'); if (o && ms[0]) { o.dataset.slug = ms[0].slug; o.textContent = `Simulate ${ms[0].name} feed outage`; }
     tickAgo(); drawMap(ms);
   }
@@ -459,7 +501,7 @@ function viewHome() {
     const go = () => navigator.geolocation.getCurrentPosition(p => {
       S.loc = { lat: p.coords.latitude, lng: p.coords.longitude };
       if (!$('#list')) return;                                        // they have already moved to another page
-      load(); toast(S.search.q.trim() ? 'Showing distances from your location' : 'Showing malls near you');
+      load(); toast(S.search.city ? 'Showing distances from your location' : 'Showing malls near you');
       if (map) { drawYou(); fitMap(); spread(); }
     }, err => { if (err && err.code === 1) blocked(); }, { timeout: 15000, maximumAge: 300000 });
     if (navigator.permissions && navigator.permissions.query) {
